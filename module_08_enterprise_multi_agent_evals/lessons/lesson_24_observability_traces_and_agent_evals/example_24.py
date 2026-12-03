@@ -1,0 +1,103 @@
+"""Lesson 24 Example: Context Managers & Metrics -> Trace Spans & Agent Evals.
+
+Run this file:
+    python module_08_enterprise_multi_agent_evals/lessons/lesson_24_observability_traces_and_agent_evals/example_24.py
+"""
+
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import Iterator
+
+
+@contextmanager
+def timed_block(label: str) -> Iterator[None]:
+    """Simple context manager measuring elapsed milliseconds."""
+    start = time.perf_counter()
+    try:
+        yield
+    finally:
+        ms = (time.perf_counter() - start) * 1000
+        print(f"  [Timer] {label}: {ms:.2f}ms")
+
+
+@dataclass
+class Span:
+    name: str
+    duration_ms: float
+    tokens: int
+    cost_usd: float
+    status: str
+
+
+@dataclass
+class TraceCollector:
+    trace_id: str
+    spans: list[Span] = field(default_factory=list)
+
+    @contextmanager
+    def span(self, name: str, tokens: int = 0, cost_usd: float = 0.0) -> Iterator[None]:
+        start = time.perf_counter()
+        status = "ok"
+        try:
+            yield
+        except Exception:
+            status = "error"
+            raise
+        finally:
+            ms = round((time.perf_counter() - start) * 1000, 3)
+            self.spans.append(Span(name=name, duration_ms=ms, tokens=tokens, cost_usd=cost_usd, status=status))
+
+    def summary(self) -> dict[str, object]:
+        return {
+            "trace_id": self.trace_id,
+            "span_count": len(self.spans),
+            "total_tokens": sum(s.tokens for s in self.spans),
+            "total_cost_usd": round(sum(s.cost_usd for s in self.spans), 6),
+        }
+
+
+def run_eval_case(name: str, expected_tools: list[str], actual_tools: list[str], max_steps: int) -> dict[str, object]:
+    """Check whether required tools ran in order within max_steps."""
+    it = iter(actual_tools)
+    in_order = all(req in it for req in expected_tools)
+    within_budget = len(actual_tools) <= max_steps
+    return {"case": name, "passed": in_order and within_budget, "steps": len(actual_tools)}
+
+
+def main() -> None:
+    # ------------------------------------------------------------------
+    # PART A: Simple @contextmanager Timing Basics
+    # ------------------------------------------------------------------
+    print("=== PART A: SIMPLE CONTEXT MANAGER TIMER ===")
+    with timed_block("sample_compute"):
+        _ = sum(range(5000))
+    print()
+
+    # ------------------------------------------------------------------
+    # PART B: TraceCollector + Automated Trajectory Eval Scorecard
+    # ------------------------------------------------------------------
+    print("=== PART B: TRACE SPANS & CI EVAL SCORECARD ===")
+    tracer = TraceCollector("trace-ops-88")
+    with tracer.span("route_intent", tokens=120, cost_usd=0.0001):
+        time.sleep(0.005)
+    with tracer.span("mcp_read_logs", tokens=0, cost_usd=0.0):
+        time.sleep(0.008)
+    with tracer.span("verifier", tokens=180, cost_usd=0.0002):
+        time.sleep(0.004)
+
+    print("Trace summary:", tracer.summary())
+
+    eval_results = [
+        run_eval_case("outage_triage", ["read_logs", "read_metrics"], ["read_logs", "read_metrics"], max_steps=4),
+        run_eval_case("refund_flow", ["lookup_order", "issue_refund"], ["lookup_order", "issue_refund"], max_steps=4),
+        run_eval_case("excessive_loop", ["read_logs"], ["read_logs", "read_logs", "read_logs", "read_logs"], max_steps=2),
+    ]
+    passed = sum(1 for r in eval_results if r["passed"])
+    pass_rate = passed / len(eval_results)
+    print("Eval cases:", eval_results)
+    print(f"Scorecard -> {passed}/{len(eval_results)} passed (pass_rate={pass_rate:.2%})")
+
+
+if __name__ == "__main__":
+    main()

@@ -24,6 +24,8 @@ python -m unittest discover -s module_03_resilience_files_and_testing/project_re
 python -m unittest discover -s module_04_oop_typing_and_contracts/project_typed_agent_sdk -p "test_*.py" -v
 python -m unittest discover -s module_05_async_concurrency_and_apis/project_concurrent_research_agent -p "test_*.py" -v
 python -m unittest discover -s module_06_persistence_and_hybrid_rag/project_hybrid_rag_copilot -p "test_*.py" -v
+python -m unittest discover -s module_07_graphs_mcp_and_hitl/project_mcp_hitl_ops_agent -p "test_*.py" -v
+python -m unittest discover -s module_08_enterprise_multi_agent_evals/project_enterprise_incident_finops_platform -p "test_*.py" -v
 ```
 
 ---
@@ -38,8 +40,8 @@ python -m unittest discover -s module_06_persistence_and_hybrid_rag/project_hybr
 | **04** | OOP, Dataclasses, Protocols, Typing | Agent State Contracts, Swappable LLMs, Schemas | Typed Multi-Tool Agent SDK | Ready |
 | **05** | `asyncio`, `TaskGroup`, Semaphores, HTTP | Parallel Tool Calls, Rate Limits, Streaming | Concurrent Deep-Research Agent | Ready |
 | **06** | SQLite, Scoring, Text Search, Verification | Durable Checkpoints, Hybrid RAG, Citations | Enterprise Policy Copilot with Citation Guard | Ready |
-| **07** | State Machines, IPC/JSON-RPC, Interrupts | Cyclic Agent Graphs, MCP Servers, HITL Gates | Decoupled Ops Agent over MCP + HITL | Planned (Next) |
-| **08** | Architecture, Security, Telemetry, Benchmarks | Multi-Agent Ops, Guardrails, Evals (LLM-Judge) | **Enterprise Incident & FinOps Multi-Agent Platform** | Planned |
+| **07** | State Machines, IPC/JSON-RPC, Interrupts | Cyclic Agent Graphs, MCP Servers, HITL Gates | Decoupled Ops Agent over MCP + HITL | Ready |
+| **08** | Architecture, Security, Telemetry, Benchmarks | Multi-Agent Ops, Guardrails, Evals (LLM-Judge) | **Enterprise Incident & FinOps Multi-Agent Platform** | Ready |
 
 See [`CURRICULUM.md`](CURRICULUM.md) for the full lesson-by-lesson syllabus, and [`HIRING_PROJECTS_GUIDE.md`](HIRING_PROJECTS_GUIDE.md) for the breakdown of the highest-signal Agentic AI projects for getting hired today.
 
