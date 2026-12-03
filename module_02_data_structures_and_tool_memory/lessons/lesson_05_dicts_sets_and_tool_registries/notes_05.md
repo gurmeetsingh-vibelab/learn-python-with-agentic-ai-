@@ -2,76 +2,108 @@
 
 ---
 
-## Part 1: Core Python — Dictionaries, Sets & Dynamic Tool Registries
+## Part 1: Core Python — Dictionaries (`dict`) & Sets (`set`)
 
-### Dictionaries (`dict`) — Key-Value Lookup Tables
-A **dictionary** (`dict`) works like a real phonebook or dictionary: you look up a **key** (like `"alice"`) to instantly get its **value** (like `"555-0101"`). Dictionaries use curly braces `{key: value}`.
-
-```python
-prices = {"apple": 1.20, "banana": 0.50}
-
-print(prices["apple"])            # 1.2
-print(prices.get("mango", 0.0))   # 0.0 (safe! avoids KeyError if "mango" is missing)
-
-prices["orange"] = 0.80           # Add a new key-value pair
-```
-- **Why `.get(key, default)` matters:** Accessing `prices["mango"]` crashes your program with `KeyError` if `"mango"` is absent. Using `prices.get("mango", 0.0)` returns `0.0` safely!
-- Check if a key exists with `in`: `if "apple" in prices:`
-
-### Sets (`set`) — Unique Unordered Collections
-A **set** (`set`) stores **unique items only** (duplicates are automatically removed) and makes membership checks (`x in my_set`) super fast.
+### 1.1 Dictionaries (`dict`) — Fast Key-Value Mapping
+A `dict` maps unique **keys** to **values** using curly braces `{key: value}`. Behind the scenes, Python uses a hash table, so looking up `registry["search_kb"]` takes constant `O(1)` time whether the dict has 5 keys or 50,000 keys!
 
 ```python
-tags = {"python", "ai", "python"}
-print(tags)                # {"python", "ai"}  (duplicate removed)
+tool_meta = {"name": "search_kb", "risk": "low", "timeout_s": 5}
 
-tags.add("agents")         # Add a new item
-print("ai" in tags)        # True
+# Reading values
+print(tool_meta["name"])                 # 'search_kb' (raises KeyError if missing!)
+print(tool_meta.get("retries", 3))       # 3 (safe fallback if key is absent)
 
-# Empty set MUST use set(), NOT {} (because {} creates an empty dict!)
-empty_set = set()
+# Updating / adding
+tool_meta["timeout_s"] = 10              # Updates existing key
+tool_meta["enabled"] = True              # Adds new key
 ```
 
-Set math makes comparisons effortless:
-- **Difference (`a - b`):** Items in `a` that are NOT in `b`.
-- **Intersection (`a & b`):** Items present in both `a` and `b`.
+**Iterating Over a `dict`:**
+```python
+for key in tool_meta:                    # Keys only
+    print(key)
+
+for key, value in tool_meta.items():     # Both key and value together!
+    print(f"{key} => {value}")
+```
+
+**Merging & Counting Safely:**
+```python
+counts = {}
+for status in ["ok", "error", "ok"]:
+    counts[status] = counts.get(status, 0) + 1
+# counts -> {'ok': 2, 'error': 1}
+```
+
+### 1.2 Sets (`set`) — Unique Elements & Fast Membership
+A `set` stores **only unique, hashable items** in no guaranteed order:
+```python
+tags = {"rag", "mcp", "rag"}   # {'rag', 'mcp'} — duplicates silently removed
+tags.add("evals")
+print("mcp" in tags)           # True (O(1) instant check!)
+
+# CRITICAL SYNTAX RULE:
+empty_dict = {}                # This is a DICT!
+empty_set = set()              # Always use set() for an empty set!
+```
+
+**Set Algebra (Incredibly Useful for Permissions & Diffs):**
+```python
+requested = {"read_logs", "delete_db", "search_kb"}
+allowed = {"read_logs", "search_kb"}
+
+print(requested - allowed)    # Difference: {'delete_db'} (unauthorized!)
+print(requested & allowed)    # Intersection: {'read_logs', 'search_kb'} (permitted!)
+print(requested | {"ping"})   # Union: all combined unique items
+```
 
 ---
 
 ## Part 2: Why This Matters in Agentic AI
 
-In Module 01, we used `if tool_name == ...` chains to call tools. That does not scale when an enterprise agent has 30+ tools!
-Instead, real agent frameworks use **dictionaries** and **sets**:
-- **`dict` as Message Objects:** Chat APIs represent each turn as `{"role": "user", "content": "Check order #123"}`.
-- **`dict` as a Dynamic Tool Registry:** Map tool names directly to Python functions (`{"search_kb": tool_search_kb}`) for instant `O(1)` lookup—no giant `if/elif` chains!
-- **`set` for RBAC Permissions:** Store allowed tools per user role (`viewer_tools = {"search_kb"}`) and block unauthorized actions (`if tool_name not in allowed_tools:`).
-- **`set` for Deduplication:** Track `visited_urls` or `seen_calls` so a research agent never scrapes the same URL or runs the exact same tool call twice in a loop.
+Dictionaries and sets eliminate brittle boilerplate across every layer of an AI agent:
+
+1. **Dynamic Tool Registry (`dict`):**
+   - Instead of writing 20 `elif tool_name == "...":` branches, map tool names directly to Python functions (`{"search_kb": tool_search_kb}`).
+   - Notice we store the function object **without `()`** so it only executes when `registry[tool_name](arg)` is called!
+2. **Defending Against Hallucinated Tools:**
+   - LLMs occasionally invent tool names that don't exist (`"drop_database"`). Checking `if tool_name not in registry:` catches hallucinations cleanly instead of crashing with `KeyError`.
+3. **Role-Based Access Control (`set`):**
+   - Define allowed tools per role (`viewer_tools = {"search_kb"}`) and check `tool_name in allowed_tools` before running *any* tool.
+4. **Loop & Scraper Deduplication (`set`):**
+   - Keep `visited_urls = set()` or `seen_calls = set()` (storing `(tool_name, argument)` tuples) so an agent never wastes steps repeating identical calls.
 
 ---
 
 ## Part 3: Walkthrough of `example_05.py`
 
 In [example_05.py](example_05.py):
-1. **Part A (Simple Basics):** Shows a plain `dict` contact/price lookup using `.get()`, adding a new entry, and using a `set` to deduplicate tags and compute set difference (`-`).
-2. **Part B (Dynamic Tool Registry & RBAC):**
-   - `registry` maps `"search_kb"` -> `tool_search_kb` and `"restart_worker"` -> `tool_restart_worker`. Notice we store the function itself (without `()`), then call `tool_fn(argument)` when dispatching!
-   - `dispatch_tool(...)` checks 3 safety gates in order:
-     1. Does the tool exist in `registry`? (Catches hallucinated tool names.)
-     2. Is the tool in `allowed_tools`? (Enforces role permissions.)
-     3. Is `(tool_name, argument)` already in `seen_calls`? (Prevents infinite duplicate loops.)
+1. **Part A (`Simple Dict & Set Basics`):**
+   - Looks up `"coffee"` directly, uses `.get("juice", "Not on menu")` safely, deduplicates `["python", "agents", "python", "rag"]` with `set()`, and shows `{"read", "write"} - {"read"}`.
+2. **Part B (`Dynamic Tool Registry, RBAC & Loop Deduplication`):**
+   - Registers `tool_search_kb` and `tool_restart_worker` inside `registry`.
+   - `dispatch_tool(...)` runs 3 deterministic gates before calling `tool_fn(argument)`:
+     1. Unknown tool? -> returns `"ERROR: Unknown tool ..."`
+     2. Not in `allowed_tools`? -> returns `"DENIED: Role lacks permission ..."`
+     3. `(tool_name, argument)` already in `seen_calls`? -> returns `"SKIPPED: Duplicate call ..."`
+     4. Otherwise adds signature to `seen_calls` and invokes `registry[tool_name](argument)`.
 
 ---
 
 ## Part 4: Guide for `exercise_05.py`
 
-Open [exercise_05.py](exercise_05.py) and implement two functions:
-1. `find_unauthorized_tools(requested_tools, allowed_tools)`:
-   - Convert `requested_tools` to a `set(...)` and subtract `allowed_tools` (`set(requested_tools) - allowed_tools`).
-2. `filter_unvisited_urls(candidate_urls, visited_urls)`:
-   - Create an empty result list `new_urls = []`.
-   - Loop through `url` in `candidate_urls`: if `url not in visited_urls`, append `url` to `new_urls` **and** call `visited_urls.add(url)` so duplicates later in the same list are also skipped!
+In [exercise_05.py](exercise_05.py), implement two functions:
 
-Run `example_05.py` and `exercise_05.py`:
+1. **`find_unauthorized_tools(requested_tools, allowed_tools)`**
+   - Convert `requested_tools` (a `list[str]`) to a `set`, then subtract `allowed_tools`:
+     `return set(requested_tools) - allowed_tools`.
+
+2. **`filter_unvisited_urls(candidate_urls, visited_urls)`**
+   - Preserve original order! Since `set` does not preserve order, iterate over `candidate_urls` with a `for` loop, keep an output `list`, and check `if url not in visited_urls:`: append to output **and** call `visited_urls.add(url)`.
+   - That handles both previously visited URLs AND duplicates within `candidate_urls` itself!
+
+Run both files:
 ```bash
 python module_02_data_structures_and_tool_memory/lessons/lesson_05_dicts_sets_and_tool_registries/example_05.py
 python module_02_data_structures_and_tool_memory/lessons/lesson_05_dicts_sets_and_tool_registries/exercise_05.py
@@ -81,11 +113,11 @@ python module_02_data_structures_and_tool_memory/lessons/lesson_05_dicts_sets_an
 
 ## Common Pitfalls
 
-1. **KeyError on LLM-generated tool names:** Never assume an LLM outputs a valid tool name—always check `if tool_name not in registry:` or use `.get()`.
-2. **Creating an empty set with `{}`:** `{}` creates an empty `dict`, NOT a `set`! Always write `set()`.
-3. **Putting `()` when registering a function:** Write `{"search": search_fn}` (stores the function), NOT `{"search": search_fn()}` (calls it immediately!).
+1. **Writing `{}` expecting an empty `set`:** `{}` creates an empty `dict`! Use `set()`.
+2. **Adding `()` when storing functions in a registry:** `{"ping": ping_fn()}` calls `ping_fn` immediately and stores its string return value instead of the callable function!
+3. **Using `d[key]` on untrusted LLM JSON:** Always check `key in d` or use `d.get(key)` so missing fields don't raise `KeyError`.
 
 ### Quick Check Questions
-1. Why is `registry.get(tool_name)` safer than `registry[tool_name]` when dispatching LLM tool calls?
-2. How do you create an empty `set` in Python?
-3. How does `set` difference (`requested - allowed`) help enforce agent security?
+1. What is the difference between `d["missing"]` and `d.get("missing", "default")`? *(Answer: `d["missing"]` raises `KeyError`; `.get()` returns `"default"`.)*
+2. Why should `seen_calls` store `(tool_name, arg)` tuples rather than just `tool_name`? *(Answer: Calling `search_kb("a")` then `search_kb("b")` is valid; only repeating the same tool AND same arguments is a duplicate.)*
+3. What does `{"a", "b", "c"} - {"b"}` evaluate to? *(Answer: `{"a", "c"}`.)*

@@ -2,93 +2,125 @@
 
 ---
 
-## Part 1: Core Python — Control Flow & Deterministic Agent Routing
+## Part 1: Core Python — Conditionals, Boolean Logic & Loops
 
-By default, Python runs code from **top to bottom, one line at a time**. **Control flow** lets your program make decisions (`if` / `elif` / `else`) and repeat work (`for` and `while` loops).
-
-### Indentation Matters in Python!
-Python uses **4 spaces of indentation** (instead of `{ }` brackets) to group lines that belong inside an `if` or a loop:
+### 1.1 Indentation & Code Blocks
+Python groups statements using **indentation** (4 spaces per level), not `{ }` curly braces:
 ```python
-temperature = 35
-if temperature > 30:
-    print("It is hot!")   # Inside the if block (indented 4 spaces)
-print("Done checking.")   # Outside the if block (runs every time)
+latency_ms = 920
+if latency_ms > 500:
+    print("High latency detected!")   # Runs only if latency_ms > 500
+    status = "degraded"
+print("Check finished.")              # Always runs (not indented)
 ```
+Mixing tabs and spaces causes `IndentationError`—always configure your editor to insert 4 spaces.
 
-### Making Decisions: `if`, `elif`, `else`
-- `if`: Check the first condition.
-- `elif` ("else if"): Check another condition *only if* the previous ones were `False`.
-- `else`: Run when none of the above conditions matched.
-
+### 1.2 Conditionals: `if`, `elif`, `else`
+Python checks conditions top-to-bottom and executes **only the first matching branch**:
 ```python
-score = 78
+score = 82
+
 if score >= 90:
-    grade = "A"
+    tier = "gold"
 elif score >= 75:
-    grade = "B"
+    tier = "silver"   # Matches here; skips `else`!
+elif score >= 50:
+    tier = "bronze"
 else:
-    grade = "C"
-print(grade)  # B
+    tier = "needs_review"
+```
+**Order matters!** If you put `if score >= 50:` first, then `score = 95` would match `"bronze"` and never reach `"gold"`. Always write the **strictest / highest-priority check first**.
+
+### 1.3 Comparisons, Membership (`in`) & Logical Operators
+- **Comparisons:** `==` (equal), `!=` (not equal), `<`, `<=`, `>`, `>=`
+- **Membership:** `"503" in "HTTP 503 outage"` -> `True` (case-sensitive! Normalize with `.lower()` first).
+- **Boolean Operators:**
+  - `A and B`: True only when **both** A and B are True.
+  - `A or B`: True when **at least one** of A or B is True.
+  - `not A`: Flips `True` -> `False` and `False` -> `True`.
+
+**Truthiness in Python:**
+Python treats empty values (`""`, `[]`, `{}`, `0`, `None`) as **falsy** and non-empty values as **truthy**:
+```python
+query = "   "
+if not query.strip():
+    print("Empty user query!")
 ```
 
-### Comparison & Logical Operators
-- **Comparisons:** `==` (equals), `!=` (not equals), `>`, `>=`, `<`, `<=`, `in` (checks if text/item is inside another, e.g. `"error" in "503 error"` -> `True`).
-- **Combine conditions:**
-  - `and`: Both sides must be `True`.
-  - `or`: At least one side must be `True`.
-  - `not`: Flips `True` to `False` (and `False` to `True`).
+### 1.4 `for` Loops vs. `while` Loops
+Use **`for`** when iterating over a known sequence or range:
+```python
+tools = ["read_logs", "check_db", "notify"]
+for step, tool in enumerate(tools, start=1):
+    print(f"Step {step}: {tool}")
+```
+*(Notice `enumerate(items, start=1)` gives both the counter AND the item cleanly without manual `i = i + 1`!)*
 
-### Repeating Work: `for` Loops vs. `while` Loops
-Use a **`for` loop** when you know the items or exact number of repeats:
+Use **`while`** when repeating until a condition changes:
 ```python
-for step in range(1, 4):   # range(1, 4) produces 1, 2, 3
-    print(f"Checking step {step}")
+retries = 0
+max_retries = 3
+while retries < max_retries:
+    retries += 1
+    print(f"Attempt {retries}")
 ```
-Use a **`while` loop** when you want to keep looping *as long as* a condition stays `True`:
+
+### 1.5 Loop Controls: `break` and `continue`
+- **`break`**: Exits the loop immediately (e.g., goal solved—stop early!).
+- **`continue`**: Skips the rest of the *current* iteration and jumps straight to the next iteration (e.g., skip empty lines).
+
 ```python
-attempts = 0
-while attempts < 3:
-    attempts += 1   # Same as: attempts = attempts + 1
-    print(f"Attempt {attempts}")
+for line in ["", "INFO ok", "ERROR crash", "INFO end"]:
+    if not line:
+        continue          # Skip blank line
+    if "ERROR" in line:
+        print("Found failure:", line)
+        break             # Stop scanning once first error is found
 ```
-Inside any loop:
-- `break` stops the loop immediately and exits.
-- `continue` skips the rest of the current turn and jumps to the next iteration.
 
 ---
 
 ## Part 2: Why This Matters in Agentic AI
 
-Not everything in an AI agent should be decided by an LLM. Production engineers combine **LLM reasoning** with **deterministic Python control flow**:
-- **Intent Routing (`if`/`elif`/`else`):** Route `"outage"` tickets to Incident Response, `"refund"` tickets to Billing Ops, and everything else to General Support.
-- **Confidence & Safety Gates (`if`):** Auto-execute only when `confidence >= 0.85` AND the action is safe; otherwise pause for human approval or ask clarification.
-- **Bounded Execution Loops (`while step < max_steps`):** An AI agent loops until it solves the task OR hits `max_steps`. Without a `max_steps` guard, a confused agent can loop forever and burn API budget!
+A common misconception is that an AI agent uses an LLM for *every* decision. In real production engineering, **deterministic Python control flow** wraps around LLM reasoning for speed, cost, and safety:
+
+1. **Fast Intent Routing (`if`/`elif`/`else`):** Route obvious keywords (`"503"`, `"outage"`) directly to specialized pipelines without wasting an LLM call.
+2. **Safety & Confidence Gates (`and` / `not`):**
+   - Never let an agent auto-execute a destructive action (`delete_user`, `refund_payment`) unless `user_approved is True`.
+   - If model confidence `< 0.75`, route to human review or ask a clarifying question instead of guessing.
+3. **Bounded Agent Loops (`while step < max_steps`):**
+   - Agents operate iteratively until `resolved == True` **OR** `step == max_steps`. Without `max_steps` + `break`, a confused agent can loop infinitely and drain API credits.
 
 ---
 
 ## Part 3: Walkthrough of `example_02.py`
 
 In [example_02.py](example_02.py):
-1. **Part A (Simple Basics):** Shows a plain `if`/`elif`/`else` grade/status check and a simple `for` loop with `break`.
-2. **Part B (Agentic Router & Loop Guard):**
-   - Lowercases the ticket text (`ticket.lower()`) so `"OUTAGE"`, `"Outage"`, and `"outage"` all match cleanly.
-   - Uses `if`/`elif`/`else` with `in` and `or` to pick `route` and `confidence`.
-   - Checks a confidence threshold (`if confidence < 0.75:`) before doing any work.
-   - Runs a `while step < max_steps:` loop where Step 1 inspects health (`continue`) and Step 2 verifies recovery (`break` early when `resolved = True`).
+1. **Part A (`Simple Control Flow Basics`):**
+   - Classifies `battery_percent = 18` into `"good"`, `"low"`, or `"critical"` using `if`/`elif`/`else`.
+   - Loops `range(1, 6)` (which produces `1, 2, 3, 4, 5`—stopping before `6`) and uses `break` when `num == 3`.
+2. **Part B (`Agentic Router & Loop Guard`):**
+   - Converts `ticket` to lowercase (`ticket.lower()`) so case differences never break keyword matching.
+   - Assigns `route` and `confidence` via `if`/`elif`/`else`.
+   - Checks `if confidence < 0.75:` as an early-exit safety gate (`return` exits `main()` immediately).
+   - Runs `while step < max_steps:`: Step 1 logs an observation and hits `continue`; Step 2 marks `resolved = True` and exits early via `break`.
 
 ---
 
 ## Part 4: Guide for `exercise_02.py`
 
-Open [exercise_02.py](exercise_02.py) and implement two functions:
-1. `decide_action(confidence, is_destructive, user_approved)`:
-   - Check the safety rule **first**: if `is_destructive` is `True` and `not user_approved`, return `"await_approval"`.
-   - Then check `confidence >= 0.85` -> `"execute"`, `confidence >= 0.50` -> `"ask_clarification"`, else `"escalate"`.
-2. `count_steps_until_done(step_outcomes, max_steps)`:
-   - Loop through `step_outcomes` (for example with `for outcome in step_outcomes:`).
-   - Stop if you reach `max_steps` (`if steps >= max_steps: break`), increment `steps += 1`, and stop immediately (`break`) if `outcome == "done"`.
+In [exercise_02.py](exercise_02.py), implement two functions:
 
-Run `example_02.py` and `exercise_02.py`:
+1. **`decide_action(confidence, is_destructive, user_approved)`**
+   - Watch branch priority! Check `if is_destructive and not user_approved:` **first** (`return "await_approval"`), even if `confidence` is `0.99`.
+   - Next check `elif confidence >= 0.85:` -> `"execute"`, `elif confidence >= 0.50:` -> `"ask_clarification"`, `else:` -> `"escalate"`.
+
+2. **`count_steps_until_done(step_outcomes, max_steps)`**
+   - Suppose `step_outcomes = ["continue", "done", "continue"]` and `max_steps = 5`.
+   - Step 1 sees `"continue"` (`steps=1`), Step 2 sees `"done"` (`steps=2`) -> `break`! Returns `2`.
+   - If `step_outcomes = ["continue", "continue", "continue"]` and `max_steps = 2`, stop once `steps == max_steps` -> returns `2`.
+
+Run both files:
 ```bash
 python module_01_python_agent_foundations/lessons/lesson_02_control_flow_and_agent_routing/example_02.py
 python module_01_python_agent_foundations/lessons/lesson_02_control_flow_and_agent_routing/exercise_02.py
@@ -98,11 +130,11 @@ python module_01_python_agent_foundations/lessons/lesson_02_control_flow_and_age
 
 ## Common Pitfalls
 
-1. **Infinite `while` loops:** Forgetting `step += 1` inside a `while` loop makes it run forever.
-2. **Using `=` instead of `==`:** `=` assigns a value; `==` checks equality.
-3. **Ordering `elif` branches backwards:** Checking `confidence >= 0.5` *before* `confidence >= 0.85` means `0.95` matches the first branch and never reaches `0.85`! Always check stricter conditions first.
+1. **Using `=` instead of `==`:** `if step = 2:` is a `SyntaxError`; comparisons always use `==`.
+2. **Infinite `while` loop:** Forgetting `step += 1` inside `while step < max_steps:` traps the program forever.
+3. **Wrong `elif` ordering:** Placing `confidence >= 0.50` before `confidence >= 0.85` shadows the `0.85` branch completely.
 
 ### Quick Check Questions
-1. What is the difference between `=` and `==` in Python?
-2. Why should a production agent loop always pair `while` with a `max_steps` counter?
-3. What is the difference between `continue` and `break` inside a loop?
+1. What values does `range(1, 5)` generate in Python? *(Answer: `1, 2, 3, 4` — the stop value `5` is excluded.)*
+2. Why does `decide_action(0.99, True, False)` check `is_destructive` before `confidence >= 0.85`? *(Answer: High confidence must never bypass human approval for destructive tools.)*
+3. What is the difference between `break` and `continue`? *(Answer: `break` exits the loop completely; `continue` skips to the next iteration.)*

@@ -1,53 +1,78 @@
-# Lesson 21: Core Python — Human-in-the-Loop (HITL) Interrupts & Resume
+# Lesson 21: Human-in-the-Loop (HITL) Interrupts & Resume
 
 ---
 
-## Part 1: Core Python — State Snapshots, Enums & Resume Tokens
+## Part 1: Core Python — State Machines, Persistence & Idempotency
 
-### Why `input()` Does Not Work for Real Agents
-In a toy CLI script, pausing means calling Python's `input("Approve? (y/n): ")`—which freezes the Python process in RAM while waiting.
-In a real web API, Slack bot, or background worker, a human engineer might take **10 minutes or 3 hours** to click "Approve". You cannot keep a server thread frozen for 3 hours!
+### 1.1 Why Synchronous `input()` Fails in Real Systems
+In a terminal script, pausing for human approval looks like `choice = input("Approve? y/n: ")`.
+In real backends (FastAPI, Slack bots, background queues):
+- Approvals can take **hours** or happen on a different machine/worker process.
+- Keeping an HTTP request or Python process blocked in memory while waiting crashes servers and loses state on deploy!
 
-Instead, production systems model pausing using **state machines + persistent snapshots**:
-1. **Explicit Statuses (`Enum` / `Literal`):** `"RUNNING"`, `"PAUSED_FOR_APPROVAL"`, `"COMPLETED"`, `"REJECTED"`.
-2. **Saved Snapshot:** Store `{thread_id, next_node, pending_action, state_json}` to disk/SQLite and **exit the function cleanly**.
-3. **Resume Call:** Later, a separate `resume(thread_id, approved=True/False, reviewer="...")` call loads the snapshot, verifies the workflow is actually paused, and either executes `next_node` or marks it `"REJECTED"`.
-4. **Idempotency Guard:** Once an approval request is resolved (`approved` or `rejected`), clicking "Approve" a second time must **not** refund the customer or restart the server twice!
+### 1.2 Designing a Pause / Resume State Machine
+Instead of blocking in RAM, model the pause explicitly using **finite states + database snapshots**:
+
+```text
+[start()] ──▶ PAUSED_FOR_APPROVAL (saved to SQLite; process exits cleanly!)
+                   │
+                   ├──▶ resume(approved=True)  ──▶ COMPLETED
+                   └──▶ resume(approved=False) ──▶ REJECTED
+```
+
+Every durable HITL workflow stores 4 things:
+1. **`thread_id`** (unique workflow key, e.g. `"inc-101"`).
+2. **`status`** (`"PAUSED_FOR_APPROVAL"`, `"COMPLETED"`, `"REJECTED"`).
+3. **`pending_action` / `next_node`** (exactly what was about to run when paused).
+4. **`state_json`** (prior observations/evidence so resume does **not** repeat earlier steps!).
+
+### 1.3 Idempotency Guards (Preventing Double Execution!)
+What happens if a manager clicks **"Approve Refund"** twice on a slow dashboard?
+Without an idempotency check, your agent sends **$250 twice** (`$500` total)!
+Before executing, `resume()` **must** check:
+```python
+if status != "PAUSED_FOR_APPROVAL":
+    raise RuntimeError(f"Already resolved (status={status})")
+```
+Only a thread currently in `"PAUSED_FOR_APPROVAL"` may transition to `"COMPLETED"` or `"REJECTED"`.
 
 ---
 
 ## Part 2: Why This Matters in Agentic AI
 
-Hiring managers specifically ask how you handle **risky tool calls** (SQL `DELETE`/`UPDATE`, billing refunds, PR merges, production restarts).
-In LangGraph, this pattern is called `interrupt_before` / `interrupt()`:
-- **Low-risk read tools** (`read_logs`, `search_kb`) run automatically.
-- **High-risk write tools** (`issue_refund`, `restart_service`) hit an **HITL Interrupt Gate**, save the pending tool call + reasoning to SQLite, and return `"PAUSED_FOR_APPROVAL"` to the UI.
-- When an authorized human approves, the agent **resumes from the saved checkpoint** without re-running earlier read steps!
+No enterprise team gives an autonomous LLM unrestricted authority to `DELETE` database rows, issue large refunds, merge PRs, or restart production clusters!
+**Human-in-the-Loop (HITL)** splits tools by risk:
+- **Read-only / low-risk (`read_logs`, `lookup_order`):** Auto-executed immediately.
+- **High-risk / state-mutating (`restart_service`, `issue_refund > $100`):** Trigger an **HITL Interrupt** (`interrupt_before` in LangGraph).
+
+When the human reviews the agent's diagnosis + proposed tool call and clicks **Approve**, the runtime loads the SQLite checkpoint and resumes straight at the execution step—zero wasted tokens, zero repeated read calls, and a full audit log showing *who* approved *what*.
 
 ---
 
 ## Part 3: Walkthrough of `example_21.py`
 
 In [example_21.py](example_21.py):
-1. **Part A (Simple Pause/Resume Snapshot Basics):** Shows a plain dictionary snapshot saving `paused_at_step` and resuming without repeating Step 1.
-2. **Part B (HITL Interrupt + SQLite Resume Workflow):**
-   - `HITLWorkflow` runs `diagnose` (read-only) -> hits `restart_service` (high-risk) -> saves a snapshot to SQLite and returns `status="PAUSED_FOR_APPROVAL"`.
-   - Demonstrates two separate resume scenarios:
-     - `thread-1`: Human **approves** -> resumes from the saved checkpoint and executes `restart_service` once (and blocks duplicate resume!).
-     - `thread-2`: Human **rejects** -> marks `status="REJECTED"` without ever calling `restart_service`.
+1. **Part A (`Simple Pause / Resume Snapshot Basics`):** Shows the minimal fields needed inside a snapshot dict (`step`, `completed`, `next_action`).
+2. **Part B (`HITLWorkflow` with SQLite):**
+   - `start("inc-101", "checkout-api")` runs the diagnostic phase, builds `pending = {"tool": "restart_service", ...}`, writes `"PAUSED_FOR_APPROVAL"` to SQLite, and returns immediately.
+   - `resume("inc-101", approved=True, reviewer="oncall-alice")` reloads the snapshot from SQLite, verifies `status == "PAUSED_FOR_APPROVAL"`, runs the restart, updates status to `"COMPLETED"`, and returns the result.
+   - Calling `resume("inc-101", ...)` a **second time** raises `RuntimeError` (`"Duplicate click blocked"`).
+   - Thread `"inc-102"` demonstrates `approved=False` transitioning cleanly to `"REJECTED"` without executing `restart_service`.
 
 ---
 
 ## Part 4: Guide for `exercise_21.py`
 
-Open [exercise_21.py](exercise_21.py) and implement `HITLGate`:
-- `create_request(self, request_id, tool_name, args)`: store `{"status": "PENDING", "tool": tool_name, "args": args}`.
-- `resolve(self, request_id, approved, reviewer)`:
-  - Raise `KeyError` if `request_id` is unknown.
-  - Raise `RuntimeError` if `status != "PENDING"` (prevents duplicate execution!).
-  - Set `status` to `"APPROVED"` if `approved` else `"REJECTED"`, save `"reviewer"`, and return the updated dict.
+In [exercise_21.py](exercise_21.py), complete `HITLGate`:
+1. **`create_request(self, request_id, tool_name, args)`**
+   - Build `record = {"request_id": request_id, "status": "PENDING", "tool": tool_name, "args": dict(args)}`.
+   - Save in `self._requests[request_id] = record` and return `record`.
+2. **`resolve(self, request_id, approved, reviewer)`**
+   - Raise `KeyError(request_id)` if `request_id not in self._requests`.
+   - Raise `RuntimeError("Already resolved")` if `record["status"] != "PENDING"`.
+   - Update `record["status"] = "APPROVED" if approved else "REJECTED"`, set `record["reviewer"] = reviewer`, and return `record`.
 
-Run `example_21.py` and `exercise_21.py`:
+Run both files:
 ```bash
 python module_07_graphs_mcp_and_hitl/lessons/lesson_21_human_in_the_loop_interrupts_and_resume/example_21.py
 python module_07_graphs_mcp_and_hitl/lessons/lesson_21_human_in_the_loop_interrupts_and_resume/exercise_21.py
@@ -57,10 +82,11 @@ python module_07_graphs_mcp_and_hitl/lessons/lesson_21_human_in_the_loop_interru
 
 ## Common Pitfalls
 
-1. **Re-running the whole workflow from Step 1 on resume:** Wastes tokens and repeats side effects. Always store `next_node` / `pending_action` in the checkpoint!
-2. **Missing idempotency check on approval:** If a user double-clicks "Approve", your code must reject the second call once status is no longer `PENDING`.
+1. **Re-running the whole graph from node 1 on resume:** Always persist `next_node` / `pending_action` so resume jumps directly to the paused step.
+2. **Missing idempotency check:** Allowing `"COMPLETED"` threads to be approved again causes duplicate refunds or restarts.
+3. **Not recording *who* approved/rejected:** Enterprise compliance audits always require `reviewer` attribution.
 
 ### Quick Check Questions
-1. Why can't production agents rely on Python's `input()` for human approvals?
-2. What fields must be stored in a checkpoint snapshot so an agent can resume hours later?
-3. Why is an idempotency check essential when resolving an HITL approval?
+1. Why is `input()` unsuitable for HITL approvals in production web or Slack agents? *(Answer: It blocks the server process in memory and loses state if the server restarts.)*
+2. What does an idempotency guard protect against during `resume()`? *(Answer: Double-clicks or duplicate webhooks executing a risky action twice.)*
+3. What happens to prior diagnostic observations when an agent pauses at an HITL gate? *(Answer: They are serialized into SQLite so resume continues with full context without re-running read tools.)*

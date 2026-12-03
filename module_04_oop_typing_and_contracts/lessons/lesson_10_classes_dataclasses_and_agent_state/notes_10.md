@@ -2,75 +2,96 @@
 
 ---
 
-## Part 1: Core Python — Classes, Dataclasses & Agent State Objects
+## Part 1: Core Python — Classes, `self`, Methods & `@dataclass`
 
-### What Is a Class and an Object?
-So far we stored data in plain dictionaries like `{"name": "Asha", "score": 90}` and wrote separate functions to operate on them.
-A **`class`** is a blueprint that bundles **data (attributes)** and **functions (methods)** together into one custom type!
+### 1.1 Classes & Instances (Blueprints vs. Objects)
+Think of a **`class`** as an architectural blueprint for a house, and an **object (instance)** as one actual house built from that blueprint. You can build many independent houses from one blueprint!
 
 ```python
-class Counter:
-    def __init__(self, start: int = 0) -> None:
-        self.value = start      # `self` refers to THIS specific object
+class BudgetCounter:
+    def __init__(self, limit: int) -> None:
+        self.limit = limit      # Attribute stored on THIS specific instance
+        self.used = 0
 
-    def increment(self) -> None:
-        self.value += 1
+    def consume(self, amount: int) -> bool:
+        if self.used + amount > self.limit:
+            return False
+        self.used += amount
+        return True
 
-c = Counter(start=10)   # Create an object (instance) from the Counter blueprint
-c.increment()
-print(c.value)          # 11
+b1 = BudgetCounter(limit=100)   # Instance 1
+b2 = BudgetCounter(limit=50)    # Instance 2 (totally separate self.used!)
+b1.consume(40)
+print(b1.used, b2.used)         # 40 0
 ```
-Let's decode the key words:
-- `class Counter:` defines the blueprint.
-- `__init__(self, ...)` runs automatically whenever you create a new object (`Counter(...)`).
-- `self` means *"this specific object"*—allowing each instance to hold its own independent attributes.
+**Key pieces:**
+- `__init__(self, ...)` is the **constructor**—Python runs it automatically when you call `BudgetCounter(...)`.
+- `self` always refers to *the current object being created or called*. Every instance method takes `self` as its first parameter (though callers don't pass `self` manually).
 
-### `@dataclass` — Clean Data Models Without Boilerplate
-Writing `__init__`, `__repr__` (pretty printing), and `__eq__` (equality comparison) by hand for every class gets repetitive. Python's `@dataclass` decorator writes them automatically for you!
+### 1.2 Why `@dataclass` Exists
+Writing `__init__`, `__repr__` (for readable printing), and `__eq__` (for `obj1 == obj2` comparisons) by hand for data-holding classes creates repetitive boilerplate. Python's `@dataclass` decorator generates all three automatically from typed attributes:
 
 ```python
 from dataclasses import dataclass, field
 
 @dataclass
-class Task:
+class AgentNote:
     title: str
-    done: bool = False
-    tags: list[str] = field(default_factory=list)  # Safe empty list per object!
+    priority: int = 2
+    tags: list[str] = field(default_factory=list)
 ```
-> **Important Rule:** Never write `tags: list[str] = []` inside a `@dataclass`! Python shares one mutable list across all instances if you do. Always use `field(default_factory=list)`.
+
+### 1.3 The `field(default_factory=list)` Rule (Critical!)
+Why can't you write `tags: list[str] = []` inside `@dataclass`?
+If Python reused one `[]` list across every `AgentNote()` instance, adding a tag to `note1.tags.append("urgent")` would secretly inject `"urgent"` into `note2.tags`! Python raises `ValueError` to save you from this bug. Writing `field(default_factory=list)` tells Python: *"Call `list()` to create a brand-new empty list for each new object."*
+
+### 1.4 Immutability with `@dataclass(frozen=True)`
+Adding `frozen=True` makes every field read-only after creation—ideal for audit events or tool specs that must never be modified mid-run:
+```python
+@dataclass(frozen=True)
+class ToolEvent:
+    step: int
+    tool_name: str
+```
 
 ---
 
 ## Part 2: Why This Matters in Agentic AI
 
-In Module 02, our messages and state were plain dictionaries (`{"role": "user", "content": "..."}`). If you misspell `"contnet"`, Python won't warn you until runtime!
-With `@dataclass`, every part of your agent becomes explicit, readable, and IDE-autocompleted:
-- `Message(role="user", content="Check status")`
-- `ToolResult(tool_name="check_health", ok=True, output="200 OK")`
-- `AgentState(goal="...", messages=[...], steps=0, max_steps=5)` with helper methods like `state.add_message(...)` and `state.has_budget()`.
+In earlier modules, we stored messages and state in plain dictionaries (`state["msgs"][0]["txt"]`). Once an agent project grows beyond one file:
+- A typo like `msg["contnet"]` silently creates a bug or crashes at runtime.
+- Editors cannot autocomplete keys inside untyped nested dictionaries.
+
+With `@dataclass` domain models (`Message`, `ToolResult`, `AgentState`, `AgentReport`):
+1. Every field name and type is documented in one place.
+2. State transitions become clean methods (`state.add_message(...)`, `state.can_continue()`).
+3. Your architecture becomes immediately readable to any senior engineer reviewing your repo (and mirrors how `LangGraph`, `OpenAI Agents SDK`, and `PydanticAI` model agent state).
 
 ---
 
 ## Part 3: Walkthrough of `example_10.py`
 
 In [example_10.py](example_10.py):
-1. **Part A (Simple Basics):** Shows a traditional `class BankAccount` (with `__init__` and `.deposit()`) alongside a `@dataclass` `Note` so you can compare them directly.
-2. **Part B (`Message` & `AgentState` Dataclasses):**
-   - Defines `Message` and `AgentState` using `@dataclass` and `field(default_factory=list)`.
-   - `AgentState.record_turn(...)` appends a `Message` and increments `steps`.
-   - `AgentState.can_continue()` checks `not self.finished and self.steps < self.max_steps`.
+1. **Part A (`Simple Class & Dataclass Basics`):**
+   - `BankAccount` shows a traditional class with manual `__init__` and `.deposit()`.
+   - `QuickNote` shows `@dataclass` automatically printing `QuickNote(title='Study OOP', tags=['python', 'module04'])`.
+2. **Part B (`AgentState` Dataclass):**
+   - `Message(role, content)` models each conversation turn.
+   - `AgentState` holds `goal`, `max_steps`, `steps`, `finished`, and `messages` (using `field(default_factory=list)`).
+   - `while state.can_continue():` loops safely while `not state.finished and state.steps < state.max_steps`, recording a simulated tool result and marking `state.finished = True`.
 
 ---
 
 ## Part 4: Guide for `exercise_10.py`
 
-Open [exercise_10.py](exercise_10.py) and implement two dataclasses:
-1. `ToolResult` with fields `tool_name: str`, `ok: bool`, `output: str`.
-2. `AgentSession` with fields `goal: str`, `max_steps: int = 5`, `steps_used: int = 0`, `results: list[ToolResult] = field(default_factory=list)`, plus two methods:
-   - `add_result(self, result: ToolResult) -> None` (appends to `self.results` and increments `self.steps_used`)
-   - `remaining_steps(self) -> int` (returns `max(0, self.max_steps - self.steps_used)`).
+In [exercise_10.py](exercise_10.py):
+1. Complete `ToolResult` as a `@dataclass` with 3 fields: `tool_name: str`, `ok: bool`, `output: str`.
+2. Complete `AgentSession` methods:
+   - `add_result(self, result: ToolResult)`: call `self.results.append(result)` and `self.steps_used += 1`.
+   - `remaining_steps(self) -> int`: return `max(0, self.max_steps - self.steps_used)`.
+3. Notice how `run_checks()` creates two sessions (`s1` and `s2`) and asserts `len(s2.results) == 0`—confirming `field(default_factory=list)` kept their lists separate!
 
-Run `example_10.py` and `exercise_10.py`:
+Run both files:
 ```bash
 python module_04_oop_typing_and_contracts/lessons/lesson_10_classes_dataclasses_and_agent_state/example_10.py
 python module_04_oop_typing_and_contracts/lessons/lesson_10_classes_dataclasses_and_agent_state/exercise_10.py
@@ -80,10 +101,11 @@ python module_04_oop_typing_and_contracts/lessons/lesson_10_classes_dataclasses_
 
 ## Common Pitfalls
 
-1. **Forgetting `self` as the first parameter of a method:** Every instance method inside a `class` must take `self` first (`def add_step(self, ...)`).
-2. **Using `= []` instead of `field(default_factory=list)` in a dataclass:** Python raises `ValueError: mutable default <class 'list'> for field ... is not allowed`.
+1. **Forgetting `self` in method definitions:** `def add_result(result):` raises `TypeError` when called as `s1.add_result(r1)` because Python passes `s1` automatically as the first argument (`self`).
+2. **Forgetting `self.` when reading/updating attributes:** Inside a method, `steps_used += 1` creates a temporary local variable instead of updating `self.steps_used`.
+3. **Writing `= []` or `= {}` in a dataclass:** Always use `field(default_factory=list)` or `field(default_factory=dict)`.
 
 ### Quick Check Questions
-1. What is `self` inside a Python class method?
-2. Why does `@dataclass` require `field(default_factory=list)` instead of `= []`?
-3. Why are dataclasses safer than plain dictionaries for `AgentState`?
+1. What does `self` refer to inside a class method? *(Answer: The specific object instance the method was called on.)*
+2. Why does `@dataclass` forbid `messages: list[str] = []`? *(Answer: To prevent all instances from accidentally sharing the same mutable list.)*
+3. What three methods does `@dataclass` generate automatically? *(Answer: `__init__`, `__repr__`, and `__eq__`.)*

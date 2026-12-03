@@ -2,83 +2,100 @@
 
 ---
 
-## Part 1: Core Python — Protocols & Swappable LLM / Tool Providers
+## Part 1: Core Python — Interfaces, `typing.Protocol`, ABCs & Dependency Injection
 
-### What Is a Contract / Interface (`Protocol`)?
-Imagine a wall power outlet: your phone charger, laptop, and lamp are totally different machines, yet they all work because they follow the **same plug shape (interface)**.
+### 1.1 The Problem: Tight Coupling
+Suppose you write an agent function like this:
+```python
+def run_agent(prompt: str) -> str:
+    client = OpenAIClient(api_key="...")   # Hardcoded inside!
+    return client.generate(prompt)
+```
+Now try running fast offline unit tests without paying API fees or needing Wi-Fi—you can't! And if next month your team switches to Gemini or Claude, you have to rewrite `run_agent`.
 
-In Python, `typing.Protocol` defines that "plug shape"—what methods a class **must have**—without forcing classes to inherit from a single parent class:
+### 1.2 Dependency Injection (Pass Dependencies In!)
+Instead of creating dependencies *inside* `run_agent`, **pass them in as a parameter**:
+```python
+def run_agent(prompt: str, llm) -> str:
+    return llm.generate(prompt)
+```
+Now `run_agent` works with *any* object that has a `.generate(prompt)` method!
+
+### 1.3 `typing.Protocol` vs. `abc.ABC`
+Python supports two ways to declare an interface (a contract specifying which methods a collaborator must implement):
+
+1. **`abc.ABC` (Nominal Inheritance):** Classes must explicitly inherit (`class EmailNotifier(BaseNotifier):`).
+2. **`typing.Protocol` (Structural Subtyping / "Duck Typing with Types"):** Classes do **not** need to inherit from anything! Any class that implements the required method names and signatures automatically satisfies the `Protocol`:
 
 ```python
 from typing import Protocol
 
 class Notifier(Protocol):
-    def send(self, message: str) -> str: ...
+    def send(self, message: str) -> str: ...   # `...` (Ellipsis) = method signature only
 
-class EmailNotifier:
+class SlackNotifier:                           # Notice: no inheritance needed!
     def send(self, message: str) -> str:
-        return f"EMAIL sent: {message}"
+        return f"[Slack] {message}"
 
-class SmsNotifier:
-    def send(self, message: str) -> str:
-        return f"SMS sent: {message}"
-
-def alert_user(notifier: Notifier, text: str) -> str:
+def alert(notifier: Notifier, text: str) -> str:
     return notifier.send(text)
 ```
-Both `EmailNotifier` and `SmsNotifier` match the `Notifier` `Protocol` automatically simply by implementing `def send(self, message: str) -> str`. This pattern—passing dependencies in as parameters instead of hardcoding them—is called **Dependency Injection**.
+Why modern Python SDKs love `Protocol`: you can wrap third-party classes you don't own and inject tiny test doubles effortlessly.
 
 ---
 
 ## Part 2: Why This Matters in Agentic AI
 
-Companies rarely stay locked to one LLM forever—you might test with a **Mock LLM** offline (free & fast), run **Gemini Flash** for cheap routing, and switch to **Claude** or **GPT** for complex coding!
+Production AI systems routinely swap providers across environments and tasks:
+- **Unit Tests / CI:** `ScriptedMockLLM` (free, instant, 100% deterministic)
+- **Local Offline Dev:** `RuleBasedLLM` or local `OllamaProvider`
+- **Production Routing:** `GeminiFlashProvider` (fast/cheap) for triage, `ClaudeProvider` or `GPTProvider` for complex reasoning!
 
-If your agent loop calls `openai.chat.completions.create(...)` directly inside the loop, switching providers or writing fast unit tests becomes painful.
-Instead, define an **`LLMProvider` `Protocol`**:
-```python
-class LLMProvider(Protocol):
-    def generate(self, messages: list[dict[str, str]]) -> str: ...
-```
-Now your `run_agent(goal, llm: LLMProvider)` works identically with:
-- `ScriptedMockLLM` (for offline learning and unit tests)
-- `HeuristicRouterLLM` (deterministic local logic)
-- `GeminiProvider` / `OpenAIProvider` (in production!)
+By defining an `LLMProvider(Protocol)` (and `MemoryStore(Protocol)` for SQLite vs. Redis vs. in-memory stores), your core agent loop stays **100% unchanged** when swapping models, databases, or vector stores.
 
 ---
 
 ## Part 3: Walkthrough of `example_11.py`
 
 In [example_11.py](example_11.py):
-1. **Part A (Simple Basics):** Defines a `Notifier` `Protocol` with `EmailNotifier` and `SmsNotifier` swapped into the same `send_alert()` function.
-2. **Part B (Swappable `LLMProvider`):**
-   - Defines `LLMProvider(Protocol)` with `generate(self, prompt: str) -> str`.
-   - Implements `ScriptedLLM` (returns pre-written answers for tests) and `RuleBasedLLM` (computes answers dynamically).
-   - `ask_agent(prompt, llm)` accepts *any* `LLMProvider` without knowing or caring which one it received.
+1. **Part A (`Simple Protocol Basics`):** Defines `Notifier(Protocol)` and passes both `EmailNotifier()` and `SmsNotifier()` into the exact same `send_alert(notifier, text)` function.
+2. **Part B (`Swappable LLMProvider`):**
+   - `LLMProvider(Protocol)` specifies `def generate(self, prompt: str) -> str: ...`.
+   - `ScriptedMockLLM` pops pre-written responses from `self._responses` (making a safe copy `list(responses)` in `__init__` so popping doesn't mutate the caller's list!).
+   - `RuleBasedLLM` inspects `"billing"` in the prompt to decide between a tool call and a final answer.
+   - `ask_agent(prompt, llm: LLMProvider)` calls `llm.generate(prompt)` identically for both!
 
 ---
 
 ## Part 4: Guide for `exercise_11.py`
 
-Open [exercise_11.py](exercise_11.py) and implement two classes matching `MemoryStore`:
-1. `InMemoryStore`: stores key-value strings in `self._data: dict[str, str] = {}`, supports `save(key, value)` and `load(key)` (returning `None` if missing).
-2. `ReadOnlyStore`: initialized with a read-only `dict[str, str]`, supports `load(key)`, and raises `PermissionError("Store is read-only")` inside `save(key, value)`.
+In [exercise_11.py](exercise_11.py), complete two classes satisfying `MemoryStore(Protocol)`:
 
-Run `example_11.py` and `exercise_11.py`:
+1. **`InMemoryStore`**
+   - `save(self, key, value)`: store `self._data[key] = value`.
+   - `load(self, key)`: return `self._data.get(key)` (returns `None` when absent).
+
+2. **`ReadOnlyStore`**
+   - `save(self, key, value)`: always `raise PermissionError("Store is read-only")`.
+   - `load(self, key)`: return `self._data.get(key)`.
+
+Notice `read_from_store(store: MemoryStore, key: str)` accepts *either* store cleanly!
+
+Run both files:
 ```bash
 python module_04_oop_typing_and_contracts/lessons/lesson_11_protocols_and_swappable_providers/example_11.py
 python module_04_oop_typing_and_contracts/lessons/lesson_11_protocols_and_swappable_providers/exercise_11.py
 ```
-*(Exact path: `module_04_oop_typing_and_contracts/lessons/lesson_11_protocols_and_swappable_providers/exercise_11.py`)*
 
 ---
 
 ## Common Pitfalls
 
-1. **Hardcoding a real API client inside the agent loop:** Makes offline tests impossible without network/API keys. Always inject a provider!
-2. **Mismatched method signatures:** If `Protocol` says `def generate(self, prompt: str) -> str`, every implementation must accept the same arguments and return the same type.
+1. **Instantiating a `Protocol` directly:** `LLMProvider()` is an interface blueprint, not a concrete implementation—always instantiate concrete classes like `ScriptedMockLLM(...)`.
+2. **Mutating a caller's list in `__init__`:** When storing `responses: list[str]` that you'll `.pop()`, copy it first with `self._responses = list(responses)`.
+3. **Mismatched method names or parameters:** If `Protocol` defines `complete(self, messages)`, a class implementing `generate(self, prompt)` does NOT match the contract.
 
 ### Quick Check Questions
-1. What is Dependency Injection in plain English?
-2. How does `typing.Protocol` differ from classic inheritance?
-3. Why should an `Agent` class depend on an `LLMProvider` `Protocol` instead of directly importing one vendor's SDK?
+1. How does `typing.Protocol` differ from inheriting from an `abc.ABC`? *(Answer: `Protocol` uses structural typing—any class with matching methods satisfies it without inheriting.)*
+2. Why is passing `llm: LLMProvider` into an `Agent` constructor better than creating `OpenAIClient()` inside `Agent.__init__`? *(Answer: Enables offline unit tests and swapping providers without changing agent code.)*
+3. What does `...` (Ellipsis) inside a `Protocol` method body mean? *(Answer: It marks an abstract interface stub with no implementation body.)*

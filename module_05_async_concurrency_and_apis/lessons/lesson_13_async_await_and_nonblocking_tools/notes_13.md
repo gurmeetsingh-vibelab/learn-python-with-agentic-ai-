@@ -1,68 +1,91 @@
-# Lesson 13: Core Python — `async`/`await`, Event Loops & Non-Blocking Tools
+# Lesson 13: `async`/`await`, Event Loops & Non-Blocking Tools
 
 ---
 
-## Part 1: Core Python — `async`/`await` & the Event Loop
+## Part 1: Core Python — Coroutines, the Event Loop & `asyncio.gather`
 
-### Synchronous vs. Asynchronous Code
-Normally, Python runs **synchronously** (one step waits for the previous one to finish). Imagine ordering coffee and standing frozen at the counter until the beans are ground and brewed before taking the next customer's order.
+### 1.1 Blocking (Synchronous) vs. Non-Blocking (Asynchronous) Execution
+Imagine a chef making soup and toast:
+- **Synchronous:** Put soup on stove -> stand staring at pot for 10 minutes -> only *then* put bread in the toaster (total: 12 minutes).
+- **Asynchronous (Cooperative Concurrency):** Put soup on stove -> while waiting for it to simmer, put bread in the toaster -> serve both together (total: 10 minutes)!
 
-With **asynchronous I/O (`asyncio`)**, while one task is waiting on network/API data, Python switches to another waiting task using an **event loop**:
+Python's `asyncio` works the exact same way for **I/O-bound work** (HTTP API calls, database queries, LLM requests, disk reads). While one task is waiting on network bytes, Python's **event loop** switches to another ready task on the same thread!
 
+*(Note: `asyncio` speeds up **waiting** on I/O; for heavy CPU math like training a neural network, Python uses `multiprocessing` or C extensions.)*
+
+### 1.2 Coroutine Functions (`async def`), `await`, and `asyncio.run`
 ```python
 import asyncio
 
-async def say_hello() -> str:
-    await asyncio.sleep(0.1)  # Yields control while waiting (non-blocking!)
-    return "Hello from async Python!"
+async def fetch_data(label: str, delay: float) -> str:
+    print(f"Start {label}")
+    await asyncio.sleep(delay)   # Voluntarily yields control while waiting!
+    print(f"Done  {label}")
+    return f"{label}:ok"
 
-result = asyncio.run(say_hello())
-print(result)
+# Calling fetch_data("A", 0.1) does NOT run it—it creates a coroutine object!
+# Start the event loop from normal Python using asyncio.run():
+result = asyncio.run(fetch_data("A", 0.1))
 ```
 
-Key syntax pieces:
-- `async def my_func():` defines a **coroutine function**. Calling `my_func()` does NOT run it immediately—it returns a coroutine object.
-- `await my_func()` pauses the current coroutine until `my_func()` finishes, letting the event loop run other tasks in the meantime.
-- `asyncio.run(...)` starts the event loop from normal synchronous Python (usually once in `main()`).
-- **`asyncio.gather(coro1, coro2)`** runs multiple coroutines concurrently and returns their results as a list in the same order!
+### 1.3 Running Multiple Coroutines Concurrently (`asyncio.gather`)
+Notice what happens if you `await` two calls sequentially vs. with `asyncio.gather()`:
+```python
+# SEQUENTIAL (slow: 0.1s + 0.1s = 0.2s):
+r1 = await fetch_data("A", 0.1)
+r2 = await fetch_data("B", 0.1)
+
+# CONCURRENT (fast: ~0.1s total!):
+r1, r2 = await asyncio.gather(
+    fetch_data("A", 0.1),
+    fetch_data("B", 0.1),
+)
+```
+`asyncio.gather(*coros)` schedules all coroutines onto the event loop immediately and returns a list of results in the **same order** you passed them—even if `"B"` finishes before `"A"`.
+
+### 1.4 Async Context Managers (`async with`)
+Just like `with open(...)` cleans up files synchronously, `async with client:` handles asynchronous setup/cleanup (used by `httpx.AsyncClient()`, async DB pools, and `MCP` sessions!).
 
 ---
 
 ## Part 2: Why This Matters in Agentic AI
 
-An agent often needs to gather evidence from several independent sources on the same turn—for example:
-1. Check service logs (`0.4s` network wait)
-2. Check deployment history (`0.4s` network wait)
-3. Check open incident tickets (`0.4s` network wait)
+An enterprise agent often gathers 3–6 independent signals before reasoning:
+- Search internal runbooks (`0.3s`)
+- Query Prometheus metrics (`0.3s`)
+- Fetch recent GitHub deployments (`0.3s`)
+- Check customer tier in CRM (`0.3s`)
 
-- **Synchronous tool calls:** `0.4 + 0.4 + 0.4 = 1.2s`
-- **Concurrent async tool calls (`asyncio.gather`):** `~0.4s` total!
-
-As agents scale to 5–10 tool calls or subagents, non-blocking `async` tools are essential for low-latency UX.
+Running those sequentially adds `1.2s+` on every turn; fanning them out with `asyncio.gather` cuts tool wait time down to `~0.3s`! Modern frameworks (`LangGraph`, `FastAPI`, `PydanticAI`, `MCP Python SDK`) are all `async`-native for this reason.
 
 ---
 
 ## Part 3: Walkthrough of `example_13.py`
 
 In [example_13.py](example_13.py):
-1. **Part A (Simple Basics):** Runs two simple `async def` coroutines sequentially vs. concurrently with `asyncio.gather()`.
-2. **Part B (Concurrent Agent Tool Calls):**
-   - Defines three async tool functions (`fetch_logs_async`, `fetch_deploys_async`, `fetch_alerts_async`), each simulating network I/O with `asyncio.sleep(0.08)`.
-   - Measures wall-clock time using `time.perf_counter()` to prove all three finish in ~`0.08s` instead of `0.24s`.
+1. **Part A (`Simple Async / Await Basics`):**
+   - Awaits a single `greet_after_delay("Asha", 0.02)` coroutine.
+   - Runs two greetings concurrently with `asyncio.gather(...)`.
+2. **Part B (`Concurrent Agent Diagnostic Tools`):**
+   - Defines `fetch_logs_async`, `fetch_deploys_async`, and `fetch_alerts_async`, each sleeping `0.08s`.
+   - Uses `time.perf_counter()` (high-resolution monotonic clock ideal for benchmarking durations) before and after `await asyncio.gather(...)`, demonstrating all 3 complete in ~`0.08–0.10s` instead of `0.24s`!
 
 ---
 
 ## Part 4: Guide for `exercise_13.py`
 
-Open [exercise_13.py](exercise_13.py) and implement two async functions:
-1. `async_lookup_service(service_name, delay=0.02)`:
+In [exercise_13.py](exercise_13.py), implement two async functions:
+
+1. **`async_lookup_service(service_name, delay=0.03)`**
    - `await asyncio.sleep(delay)`
    - Return `f"{service_name}:healthy"`.
-2. `gather_service_statuses(services)`:
-   - Call `async_lookup_service(svc)` for every `svc` in `services` concurrently using `await asyncio.gather(...)`.
-   - Return the list of status strings.
 
-Run `example_13.py` and `exercise_13.py`:
+2. **`gather_service_statuses(services)`**
+   - Build a generator expression or list of coroutines: `[async_lookup_service(s) for s in services]`.
+   - Pass unpacked coroutines with `*`: `results = await asyncio.gather(*(async_lookup_service(s) for s in services))` and `return list(results)`.
+   - Notice the `run_checks()` timing assertion: 4 x `0.03s` calls must finish in `< 0.10s`, proving they truly ran concurrently!
+
+Run both files:
 ```bash
 python module_05_async_concurrency_and_apis/lessons/lesson_13_async_await_and_nonblocking_tools/example_13.py
 python module_05_async_concurrency_and_apis/lessons/lesson_13_async_await_and_nonblocking_tools/exercise_13.py
@@ -72,10 +95,11 @@ python module_05_async_concurrency_and_apis/lessons/lesson_13_async_await_and_no
 
 ## Common Pitfalls
 
-1. **Forgetting `await`:** Calling `async_lookup_service("auth")` without `await` creates an unexecuted coroutine object (and triggers a `RuntimeWarning: coroutine was never awaited`).
-2. **Using `time.sleep()` inside an `async def`:** `time.sleep()` freezes the entire event loop so NO other coroutine can run! Always use `await asyncio.sleep(...)` in async code.
+1. **Calling `time.sleep(1)` inside an `async def`:** `time.sleep()` freezes the entire thread/event loop—zero other tasks can run! Always use `await asyncio.sleep(...)`.
+2. **Forgetting `await`:** Writing `res = async_lookup_service("auth")` sets `res` to an unexecuted `<coroutine object>` instead of `"auth:healthy"`.
+3. **Calling `asyncio.run()` inside an already-running async function:** Only call `asyncio.run()` once at the synchronous top level (`if __name__ == "__main__":`); inside `async def`, always use `await`.
 
 ### Quick Check Questions
-1. What does `await` actually allow the Python event loop to do while waiting?
-2. Why does `time.sleep(1)` inside an `async def` break concurrency?
-3. What is `asyncio.gather()` used for?
+1. Why is `await asyncio.sleep(0.1)` fundamentally different from `time.sleep(0.1)`? *(Answer: `await asyncio.sleep` yields control back to the event loop so other tasks run; `time.sleep` blocks the whole thread.)*
+2. What does `asyncio.gather(coro_a, coro_b)` guarantee about the order of returned results? *(Answer: Results are returned in the exact input order `[result_a, result_b]`, regardless of which finished first.)*
+3. When does `asyncio` NOT speed up code? *(Answer: Pure CPU-heavy computation with no I/O waiting.)*

@@ -2,80 +2,107 @@
 
 ---
 
-## Part 1: Core Python — Lists, Tuples & Sliding Conversation History
+## Part 1: Core Python — Lists (`list`), Slicing, References & Tuples (`tuple`)
 
-So far, each variable stored **one** value (`name = "Asha"`). When you need to store **multiple items in order**, Python gives you two essential sequence types: **`list`** and **`tuple`**.
-
-### Lists (`list`) — Ordered & Changeable
-A `list` uses square brackets `[ ]`. Think of it like a to-do list: you can add new items, inspect any position, or slice a sub-section.
-
+### 1.1 Lists (`list`) — Ordered, Mutable Sequences
+A `list` holds an ordered collection of items inside square brackets `[ ]`, and you can add, remove, or update items in place:
 ```python
-tasks = ["wake up", "study python", "build agent"]
+steps = ["parse_input", "lookup_user"]
+steps.append("call_tool")         # Adds to the end -> ['parse_input', 'lookup_user', 'call_tool']
+steps.insert(0, "system_prompt")  # Inserts at index 0
+last = steps.pop()                # Removes and returns the last item ('call_tool')
 ```
 
-**Indexing (Zero-Based!):** Python starts counting at `0`, NOT `1`:
-- `tasks[0]` -> `"wake up"` (first item)
-- `tasks[1]` -> `"study python"` (second item)
-- `tasks[-1]` -> `"build agent"` (last item! Negative indexes count from the end)
-
-**Slicing (`list[start:end]`):** Grab a chunk without changing the original list:
-- `tasks[1:]` -> `["study python", "build agent"]` (everything from index 1 onward)
-- `tasks[-2:]` -> `["study python", "build agent"]` (last 2 items)
-
-**Adding & Checking Length:**
-- `tasks.append("run tests")` adds `"run tests"` to the end of `tasks`.
-- `len(tasks)` returns how many items are in the list.
-
-### Tuples (`tuple`) — Ordered & Unchangeable (Immutable)
-A `tuple` uses parentheses `( )`. Once created, its contents **cannot be modified**.
-
+### 1.2 Indexing & Slicing (`items[start:stop:step]`)
+Python indexes from `0` forward and `-1` backward:
 ```python
-point = (10, 20)
-x, y = point   # Tuple unpacking: x becomes 10, y becomes 20
-```
-If you try `point[0] = 99`, Python raises a `TypeError` to protect the data from accidental changes.
+msgs = ["sys", "u1", "a1", "u2", "a2"]
+#        0      1     2     3     4
+#       -5     -4    -3    -2    -1
 
-| Feature | `list` `[1, 2, 3]` | `tuple` `(1, 2, 3)` |
+print(msgs[0])     # 'sys'  (first)
+print(msgs[-1])    # 'a2'   (last)
+print(msgs[1:4])   # ['u1', 'a1', 'u2'] (index 1, 2, 3 — stop index 4 excluded!)
+print(msgs[1:])    # ['u1', 'a1', 'u2', 'a2'] (everything from index 1 to end)
+print(msgs[-2:])   # ['u2', 'a2'] (last 2 items)
+```
+**Safe edge case:** Slicing never crashes even if you ask for more items than exist! `["a", "b"][-10:]` safely returns `["a", "b"]`.
+
+### 1.3 List Copying vs. Shared References (Classic Python Trap!)
+Assigning `b = a` does **not** copy the list—both `a` and `b` point to the **same** list in memory!
+```python
+a = [1, 2]
+b = a           # Same list!
+b.append(3)
+print(a)        # [1, 2, 3]  <-- `a` changed too!
+
+c = list(a)     # Real shallow copy (or `a.copy()`, or `a[:]`)
+c.append(4)
+print(a)        # [1, 2, 3]  <-- `a` stays safe!
+```
+
+### 1.4 Tuples (`tuple`) — Ordered, Immutable Records
+A `tuple` uses parentheses `( )` and **cannot** be modified after creation:
+```python
+audit_entry = (1, "check_health", "ok")
+step, tool, outcome = audit_entry   # Tuple unpacking
+
+# audit_entry[2] = "failed"  --> TypeError: 'tuple' object does not support item assignment
+```
+**1-item tuple syntax:** `(42)` is just the integer `42`; a 1-item tuple requires a trailing comma: `(42,)`.
+
+| Comparison | `list` `[1, 2]` | `tuple` `(1, 2)` |
 | :--- | :--- | :--- |
-| Mutable (can add/remove/edit)? | **Yes** | **No** (locked after creation) |
-| Ordered & supports indexing? | Yes | Yes |
-| Best used for | Growing collections (chat messages, tasks) | Fixed records (step logs, coordinates) |
+| Mutable? | Yes (`.append()`, `.pop()`) | No (locked) |
+| Can be a `dict` key or inside a `set`? | **No** (unhashable) | **Yes** (hashable!) |
+| Typical Agentic Use | Conversation message buffer | Audit events, `(tool_name, arg)` signatures |
 
 ---
 
 ## Part 2: Why This Matters in Agentic AI
 
-An LLM is **stateless**—it does not remember previous messages unless your Python code sends the conversation history back on every call!
-- **`list` stores the conversation buffer:** `[system_prompt, user_msg_1, assistant_msg_1, tool_msg_1, ...]`.
-- **`tuple` stores immutable audit events:** `(step_number, tool_name, status)` so historical logs cannot be silently overwritten by later code.
-
-### The Sliding-Window Pattern
-If a conversation grows forever, it overflows the model's **context window** and raises API costs. Agents solve this with a **sliding window**: keep index `0` (the pinned system prompt) plus only the most recent `N` messages from `history[1:]`.
+An LLM API has **no built-in memory between calls**—every request must re-send the conversation history from the start:
+1. **`list` as the Conversation Buffer:** `[system_msg, user_1, assistant_1, tool_1, user_2, ...]`.
+2. **`tuple` as Immutable Audit & Cache Keys:** Audit logs `(step, tool_name, status)` stay tamper-proof, and `(tool_name, argument)` tuples can be stored inside a `set` to prevent duplicate calls!
+3. **Sliding-Window Context Management:**
+   - Models have strict context limits (and cost increases with every message sent).
+   - If you naively slice `history[-4:]`, you accidentally delete `history[0]`—the **system instructions**!
+   - Always pin `history[0]` and slice `history[1:][-recent_limit:]`.
+   *(Tip: Python's `collections.deque(maxlen=N)` is also great when you want a fixed-size rolling buffer that automatically drops the oldest item on `.append()`.)*
 
 ---
 
 ## Part 3: Walkthrough of `example_04.py`
 
 In [example_04.py](example_04.py):
-1. **Part A (Simple Basics):** Creates a `list` of tasks, appends an item, demonstrates positive/negative indexing (`[0]`, `[-1]`) and slicing (`[-2:]`), and unpacks a simple `tuple`.
-2. **Part B (Sliding Window & Audit Log):**
-   - `apply_sliding_window(messages, max_recent_turns)` pins `messages[0]` (the system instructions) and slices `conversation[-max_recent_turns:]` from `messages[1:]`.
-   - `audit_log` stores `(step, action, outcome)` tuples and loops over them with tuple unpacking (`for step, action, outcome in audit_log:`).
+1. **Part A (`Simple List & Tuple Basics`):**
+   - Creates `tasks`, appends `"solve_exercise"`, checks `[0]`, `[-1]`, `[-2:]`, and unpacks `("Asha", 100)`.
+2. **Part B (`Sliding Context Window & Audit Log`):**
+   - `apply_sliding_window(messages, max_recent_turns)`:
+     - Guards against an empty list (`if not messages: return []`).
+     - Separates `system_message = messages[0]` and `conversation = messages[1:]`.
+     - If `max_recent_turns <= 0`, returns `[system_message]` instead of letting `conversation[-0:]` return the whole list! *(Notice why that `if max_recent_turns <= 0:` check is essential: in Python, `items[-0:]` equals `items[0:]`—the ENTIRE list!)*
+     - Combines `[system_message] + conversation[-max_recent_turns:]`.
+   - Iterates `audit_log` with `for step, action, outcome in audit_log:` to print each immutable tuple cleanly.
 
 ---
 
 ## Part 4: Guide for `exercise_04.py`
 
-Open [exercise_04.py](exercise_04.py) and complete two functions:
-1. `trim_history(messages, max_total_messages)`:
-   - Return `[]` if `messages` is empty (`not messages`) or `max_total_messages <= 0`.
-   - Return `[messages[0]]` if `max_total_messages == 1`.
-   - Otherwise keep `messages[0]` plus the last `max_total_messages - 1` items of `messages[1:]`.
-2. `record_audit_event(audit_log, tool_name, success)`:
-   - Compute `next_step = len(audit_log) + 1`.
-   - Append `(next_step, tool_name, success)` to `audit_log`.
+In [exercise_04.py](exercise_04.py), complete two functions:
 
-Run `example_04.py` and `exercise_04.py`:
+1. **`trim_history(messages, max_total_messages)`**
+   - Notice the parameter is `max_total_messages` (including the system message!), whereas `example_04.py` used `max_recent_turns`.
+   - Edge cases:
+     - `messages == []` or `max_total_messages <= 0` -> `[]`.
+     - `max_total_messages == 1` -> `[messages[0]]`.
+     - Otherwise `keep_recent = max_total_messages - 1`, return `[messages[0]] + messages[1:][-keep_recent:]`.
+
+2. **`record_audit_event(audit_log, tool_name, success)`**
+   - Compute `next_step = len(audit_log) + 1`.
+   - Append `(next_step, tool_name, success)` in place.
+
+Run both files:
 ```bash
 python module_02_data_structures_and_tool_memory/lessons/lesson_04_lists_tuples_and_conversation_history/example_04.py
 python module_02_data_structures_and_tool_memory/lessons/lesson_04_lists_tuples_and_conversation_history/exercise_04.py
@@ -85,11 +112,11 @@ python module_02_data_structures_and_tool_memory/lessons/lesson_04_lists_tuples_
 
 ## Common Pitfalls
 
-1. **Dropping the System Prompt during truncation:** Writing `history[-4:]` accidentally slices off `history[0]` (the system instructions)! Always preserve `history[0]` and slice `history[1:]`.
-2. **Remembering 0-based indexing:** The first item is `items[0]`, and `items[-1]` is the last item.
-3. **Single-item tuple syntax:** `(42)` is just the integer `42`; a 1-item tuple needs a trailing comma `(42,)`.
+1. **The `-0:` slicing trap:** `items[-0:]` is the same as `items[0:]` (all items!), NOT `[]`. Always handle `<= 0` explicitly.
+2. **Dropping `history[0]`:** Never slice `history[-N:]` directly without re-attaching the pinned system prompt.
+3. **Mutating a list while looping over it:** Removing items inside `for x in items:` skips elements; build a new filtered list instead.
 
 ### Quick Check Questions
-1. What is the key difference between a Python `list` and a `tuple`?
-2. Why should `system_prompt` stay pinned at index `0` when applying a sliding window?
-3. What does `items[-2:]` return if `items = ["a", "b", "c", "d"]`?
+1. What does `["a", "b", "c"][-0:]` return in Python, and why is that tricky? *(Answer: `["a", "b", "c"]` because `-0 == 0`!)*
+2. Why can a `tuple` be placed in a `set`, while a `list` cannot? *(Answer: Tuples of immutable items are hashable; lists are mutable and unhashable.)*
+3. If `a = [1, 2]` and `b = a`, what happens to `a` after `b.append(3)`? *(Answer: `a` becomes `[1, 2, 3]` because both point to the same list.)*

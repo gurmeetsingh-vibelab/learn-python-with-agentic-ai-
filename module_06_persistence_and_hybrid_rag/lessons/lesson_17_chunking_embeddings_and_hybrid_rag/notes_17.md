@@ -1,25 +1,30 @@
-# Lesson 17: Core Python — Document Chunking, Cosine Similarity & Hybrid RAG
+# Lesson 17: Document Chunking, Cosine Similarity & Hybrid RAG
 
 ---
 
-## Part 1: Core Python — Sliding Windows, Dictionaries & Vector Math
+## Part 1: Core Python — Sliding Chunks, Vector Math & Rank Fusion
 
-### 1. Sliding Text Chunking with Overlap
-Long documents do not fit well into a single retrieval unit. Splitting text into overlapping word chunks ensures sentences split across a boundary still keep context:
+### 1.1 Sliding-Window Text Chunking with Overlap
+Suppose a 50-page policy PDF is split into small searchable chunks. If you slice cleanly with **zero overlap** (`[0:100]`, `[100:200]`), a sentence sitting right on word 98–103 gets chopped in half!
+Adding **overlap** (e.g., `chunk_size=100`, `overlap=20`, so `step = 100 - 20 = 80`) keeps boundary sentences intact across adjacent chunks:
 
 ```python
-words = "A B C D E F".split()
-# size=4, overlap=1 -> step = size - overlap = 3
-# Chunk 1: ["A", "B", "C", "D"]
-# Chunk 2: ["D", "E", "F"]
+words = ["w0", "w1", "w2", "w3", "w4", "w5"]
+# chunk_size=4, overlap=1 -> step=3
+# start=0 -> ["w0", "w1", "w2", "w3"]
+# start=3 -> ["w3", "w4", "w5"]  <-- reaches len(words), break!
 ```
+Notice why we check `if start + chunk_size >= len(words): break`: without it, if `len(words)` is 5 and `step=3`, the next iteration at `start=3` gives `["w3", "w4"]` (fine) and if `start=6` stops, great—or if `len(words)=4`, `start=0` covers all 4 words so we don't emit a redundant trailing slice starting at `start=3` containing only `["w3"]`!
 
-### 2. Cosine Similarity (Pure Python Math)
-Given two numeric vectors `v1` and `v2` (lists of floats or term counts), **cosine similarity** measures how closely they point in the same direction (`0.0` = unrelated, `1.0` = identical direction):
+### 1.2 Representing Text as Numeric Vectors & Cosine Similarity
+Once text is tokenized into words (`re.findall(r"[a-z0-9_]+", text.lower())`), we can turn any text into a list of word counts over a shared vocabulary (`vocab = ["api", "error", "refund"]`):
+- `"api error"` -> `[1.0, 1.0, 0.0]`
+- `"api"` -> `[1.0, 0.0, 0.0]`
 
+**Cosine similarity** measures the angle between two vectors regardless of document length (`0.0` = no overlap, `1.0` = identical direction):
 $$\text{cosine}(a, b) = \frac{\sum_i a_i b_i}{\sqrt{\sum_i a_i^2} \cdot \sqrt{\sum_i b_i^2}}$$
 
-In pure Python using `zip()` and `math.sqrt()`:
+Using `zip(a, b)` (pairs matching elements `a[i], b[i]`) and `math.sqrt()`:
 ```python
 import math
 
@@ -32,44 +37,49 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
     return dot / (norm_a * norm_b)
 ```
 
+### 1.3 Combining Rankings with Reciprocal Rank Fusion (RRF)
+Suppose Retriever A gives raw scores `[0, 14]` (keyword hits) and Retriever B gives `[0.0, 1.0]` (cosine similarity). Adding raw scores directly is broken because scale `14` swamps scale `0.8`!
+**RRF** ignores raw scores and uses only **rank position** (`1st, 2nd, 3rd...`):
+$$\text{RRF}(d) = \sum_{r} \frac{1}{k + \text{rank}_r(d)}$$
+With $k = 60$, a doc ranked `#1` gets `1/61 = 0.01639`, `#2` gets `1/62 = 0.01613`, and documents ranked highly in **both** retrievers sum together and win!
+
 ---
 
 ## Part 2: Why This Matters in Agentic AI
 
-Naive **vector-only RAG** often fails in enterprise environments:
-- Vector embeddings capture meaning (*"slow checkout"* <-> *"high latency"*),
-- **Keyword / BM25 search** catches exact error codes (`"ERR_402"`, `"CVE-2025-11"`) or invoice IDs that dense vectors blur!
+Naive RAG (*chunk -> embed -> cosine top-k*) fails routinely on technical/enterprise data:
+- Dense embeddings understand concepts (*"slow payments"* <-> *"checkout latency"*),
+- **Keyword / BM25 search** nails exact identifiers (`"ERR_503"`, `"INV-9921"`, `"CVE-2025-114"`) that semantic embeddings often smudge!
 
-Production RAG combines **both** using **Reciprocal Rank Fusion (RRF)**:
-For each document ranked at position `rank` (1-based) in a retriever list:
-$$\text{RRF}(d) = \sum_{r \in \text{retrievers}} \frac{1}{k + \text{rank}_r(d)}$$
-(typically $k = 60$). Documents ranked highly by *both* keyword and vector search rise cleanly to the top—without needing to normalize incompatible raw scores!
+Enterprise RAG combines **both** (Hybrid Search + RRF), and in production you can swap our pure-Python TF vector step for dense embeddings (`text-embedding-004` / OpenAI embeddings) and `sqlite-vec` / `pgvector` / `Qdrant` with the exact same RRF fusion pattern.
 
 ---
 
 ## Part 3: Walkthrough of `example_17.py`
 
 In [example_17.py](example_17.py):
-1. **Part A (Simple Basics):** Demonstrates `chunk_text(text, chunk_size=5, overlap=2)` and `cosine_similarity([1, 1, 0], [1, 1, 0])`.
-2. **Part B (Hybrid Search with Reciprocal Rank Fusion):**
-   - Builds a tiny vocabulary vector space over 3 documents.
-   - Scores documents via both **keyword overlap** and **TF vector cosine similarity**.
-   - Fuses both rankings with `reciprocal_rank_fusion(...)` to retrieve the best match for `"ERR_503 checkout latency"`.
+1. **Part A (`Simple Chunking & Cosine Basics`):** Chunks `"one two three four five six seven"` (`size=4, overlap=1`) into `['one two three four', 'four five six seven']`, and computes cosine similarity `0.707` between `[1, 1, 0]` and `[1, 0, 0]`.
+2. **Part B (`Hybrid RAG Retrieval`):**
+   - Tokenizes 3 sample docs (`doc_1`, `doc_2`, `doc_3`) and query `"ERR_503 checkout latency"`.
+   - Builds `keyword_ranked` (unique query token matches) and `vector_ranked` (bag-of-words cosine similarity).
+   - Merges both rankings via `reciprocal_rank_fusion(...)` and outputs the top fused chunks with RRF scores.
 
 ---
 
 ## Part 4: Guide for `exercise_17.py`
 
-Open [exercise_17.py](exercise_17.py) and implement:
-1. `chunk_words(text, chunk_size, overlap)`:
-   - Split `text.split()` into words.
-   - Step forward by `step = chunk_size - overlap` (`if chunk_size <= overlap: raise ValueError(...)`).
-   - Stop once the slice reaches the end so you don't emit redundant trailing mini-slices.
-2. `reciprocal_rank_fusion(ranked_lists, k=60)`:
-   - For each ranked list of doc IDs and each `(rank, doc_id)` starting at `rank = 1`, add `1.0 / (k + rank)` into `scores[doc_id]`.
-   - Return doc IDs sorted by score descending.
+In [exercise_17.py](exercise_17.py), implement two functions:
 
-Run `example_17.py` and `exercise_17.py`:
+1. **`chunk_words(text, chunk_size, overlap)`**
+   - Validate `0 <= overlap < chunk_size` (else `raise ValueError`).
+   - Return `[]` if `not text.split()`.
+   - Iterate `range(0, len(words), chunk_size - overlap)`, slice `words[start : start + chunk_size]`, append `" ".join(piece)`, and `break` when `start + chunk_size >= len(words)`.
+
+2. **`reciprocal_rank_fusion(ranked_lists, k=60)`**
+   - Accumulate `scores[doc_id] = scores.get(doc_id, 0.0) + 1.0 / (k + rank)` (`rank` starts at `1`).
+   - Sort `(doc_id, score)` pairs by `(-score, doc_id)` so higher scores come first and ties break deterministically, then return `[doc_id for doc_id, _ in ...]`.
+
+Run both files:
 ```bash
 python module_06_persistence_and_hybrid_rag/lessons/lesson_17_chunking_embeddings_and_hybrid_rag/example_17.py
 python module_06_persistence_and_hybrid_rag/lessons/lesson_17_chunking_embeddings_and_hybrid_rag/exercise_17.py
@@ -79,10 +89,11 @@ python module_06_persistence_and_hybrid_rag/lessons/lesson_17_chunking_embedding
 
 ## Common Pitfalls
 
-1. **`overlap >= chunk_size` in a chunker:** Makes `step <= 0`, causing an infinite loop! Always validate `0 <= overlap < chunk_size`.
-2. **Zero-vector division in cosine similarity:** If a query has no known vocabulary words, `norm_a == 0.0`. Guard against `ZeroDivisionError` by returning `0.0`.
+1. **Allowing `overlap >= chunk_size`:** Makes `step = chunk_size - overlap <= 0`, causing `range()` to raise `ValueError` or loop endlessly!
+2. **Not guarding zero vectors in `cosine_similarity`:** Dividing by `0.0` crashes with `ZeroDivisionError` when a query shares zero vocabulary words.
+3. **Adding unnormalized raw BM25 + cosine scores directly:** Always rank-fuse with RRF (or normalize both scales first).
 
 ### Quick Check Questions
-1. Why is Hybrid Search (Keyword + Vector) stronger than Vector-only RAG for error codes and IDs?
-2. Why does Reciprocal Rank Fusion (RRF) work without normalizing raw BM25 and cosine scores?
-3. What happens if `overlap >= chunk_size` when computing the loop step?
+1. Why must `overlap` always be strictly smaller than `chunk_size`? *(Answer: Otherwise `step = chunk_size - overlap` is zero or negative and the chunker never advances.)*
+2. Why does Hybrid Search outperform Vector-only RAG on error codes and part numbers? *(Answer: Exact keyword search catches rare/exact tokens like `ERR_503` that dense vectors blur.)*
+3. Why does RRF use `1 / (k + rank)` instead of raw retriever scores? *(Answer: Different retrievers output incompatible score scales; ranks are always comparable.)*

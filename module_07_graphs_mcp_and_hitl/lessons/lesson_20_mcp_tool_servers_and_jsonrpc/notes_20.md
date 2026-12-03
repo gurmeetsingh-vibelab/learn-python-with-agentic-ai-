@@ -1,86 +1,84 @@
-# Lesson 20: Core Python — Model Context Protocol (MCP) & JSON-RPC Tool Servers
+# Lesson 20: Model Context Protocol (MCP) & JSON-RPC Tool Servers
 
 ---
 
-## Part 1: Core Python — Decorators (`@tool`) & JSON-RPC 2.0 Envelopes
+## Part 1: Core Python — Decorators with Arguments, Closures & JSON-RPC 2.0
 
-### Understanding Python Decorators (`@decorator`)
-A **decorator** is simply a function that wraps or registers another function when Python defines it. You have already used `@dataclass`—now let's see how frameworks like `FastMCP` or `FastAPI` build `@server.tool()`!
+### 1.1 How Python Decorators Work Under the Hood
+A **decorator** is syntactic sugar: writing `@my_dec` above `def foo():` is identical to running `foo = my_dec(foo)` right after defining `foo`!
+
+When a decorator accepts **arguments** (like `@server.tool("ping", risk="low")`), there are **three nested layers**:
+1. Outer factory `tool(name, risk)` receives configuration and returns `decorator`.
+2. Middle `decorator(fn)` receives the Python function `fn`, registers it inside `self._tools`, and **returns `fn` unchanged**!
+3. Inner `fn` runs normally whenever called directly OR through the registry!
 
 ```python
-registry = {}
+class Registry:
+    def __init__(self) -> None:
+        self.tools = {}
 
-def register_tool(name: str):
-    def decorator(fn):
-        registry[name] = fn   # Save the function into registry!
-        return fn             # Return the original function unchanged
-    return decorator
+    def tool(self, name: str):
+        def decorator(fn):
+            self.tools[name] = fn   # Side effect at definition time!
+            return fn               # Preserve the original function!
+        return decorator
 
-@register_tool("ping")
-def ping_service(host: str) -> str:
-    return f"{host}: pong"
+reg = Registry()
+
+@reg.tool("square")
+def square(x: int) -> int:
+    return x * x
+
+print(square(5))               # 25 (still works normally!)
+print(reg.tools["square"](5))  # 25 (also callable by name!)
 ```
-When Python reads `@register_tool("ping")`, it automatically inserts `ping_service` into `registry["ping"]`—zero manual boilerplate!
 
-### What Is JSON-RPC 2.0?
-JSON-RPC is a lightweight, language-neutral message format for calling functions across a process or network boundary (stdin/stdout, HTTP, or SSE):
+### 1.2 Keyword Argument Unpacking (`**args`)
+When a dictionary `args = {"a": 4, "b": 6}` arrives from JSON, Python's `**args` unpacks its keys into keyword arguments: `fn(**args)` is identical to `fn(a=4, b=6)`. If the JSON passes wrong or missing keys, Python raises `TypeError`—which a server catches and turns into a clean error response!
 
-- **Request:**
-  ```json
-  {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "ping", "arguments": {"host": "api"}}}
-  ```
-- **Success Response:**
-  ```json
-  {"jsonrpc": "2.0", "id": 1, "result": {"content": "api: pong"}}
-  ```
-- **Error Response:**
-  ```json
-  {"jsonrpc": "2.0", "id": 1, "error": {"code": -32601, "message": "Unknown tool 'drop_db'"}}
-  ```
+### 1.3 JSON-RPC 2.0 Message Format
+JSON-RPC 2.0 is a minimal remote-procedure-call protocol over JSON strings (transportable over stdin/stdout, HTTP, or SSE):
+- **Request:** `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "read_metrics", "arguments": {"service": "checkout"}}}`
+- **Success Response:** `{"jsonrpc": "2.0", "id": 1, "result": {"content": "..."}}`
+- **Error Response:** `{"jsonrpc": "2.0", "id": 1, "error": {"code": -32602, "message": "Invalid params"}}` (`-32601` = Method not found, `-32602` = Invalid params).
 
 ---
 
 ## Part 2: Why This Matters in Agentic AI
 
-In early AI demos, developers dumped 15 raw Python functions directly into the same script as the LLM prompt. That caused three production headaches:
-1. **Tight coupling:** Every agent had to re-implement database/Slack/GitHub tool connectors.
-2. **Security blast radius:** Giving the agent process direct DB credentials meant prompt injection could access anything in-process.
-3. **Context bloat:** Stuffing 50 tool schemas into every prompt wastes tokens.
+**Model Context Protocol (MCP)** has become the industry standard for connecting AI agents to tools, databases, and APIs:
+- **Without MCP:** Every agent repo hardcodes custom Slack/Jira/Postgres wrappers directly in-process—creating tight coupling, credential sprawl, and massive prompt bloat.
+- **With MCP:**
+  - Tools live in isolated **MCP Servers** (the "hands") exposing `tools/list` (discovery) and `tools/call` (execution).
+  - Agents act as **MCP Clients** (the "brain") communicating purely via JSON-RPC.
+  - One GitHub MCP server or Postgres MCP server works across Claude, Gemini, LangGraph, Cursor, and your own Python agents!
 
-### How MCP (Model Context Protocol) Solves This
-**MCP** separates the **Agent ("Brain" / Client)** from independent **Tool Servers ("Hands" / MCP Server)**:
-- An MCP Server exposes standardized JSON-RPC endpoints:
-  - `tools/list` -> returns tool names, descriptions (from docstrings!), and parameter schemas.
-  - `tools/call` -> validates arguments, runs the sandboxed tool, and returns structured content.
-- An MCP Client (your agent runtime) discovers tools dynamically via `tools/list` and invokes them via `tools/call`—whether the server runs over `stdio` or HTTP/SSE!
-
-In Python's official `mcp` package (`FastMCP`), you write `@mcp.tool()`; under the hood, it works exactly like the `MiniMCPServer` you build in this lesson!
+Our `MiniMCPServer` mirrors Python's official **`FastMCP`** (`@mcp.tool()`).
 
 ---
 
 ## Part 3: Walkthrough of `example_20.py`
 
 In [example_20.py](example_20.py):
-1. **Part A (Simple Decorator + JSON-RPC Basics):** Uses a small `@register` decorator to auto-populate a dictionary of functions and formats a JSON-RPC request/response pair.
+1. **Part A (`Simple @decorator Basics`):** Uses `@command("hello")` to register `say_hello` into `commands["hello"]` automatically.
 2. **Part B (`MiniMCPServer` & `MiniMCPClient`):**
-   - Registers `read_metrics` and `query_logs` using `@server.tool(...)` (capturing `description`, `required_args`, and `risk_level`).
-   - `MiniMCPClient` sends JSON-RPC requests for `tools/list`, a valid `tools/call`, and an invalid `tools/call` (missing required arg / unknown tool), showing clean JSON-RPC error codes without crashing!
+   - `@server.tool("read_metrics", required_args=("service",), risk="low")` captures the function's docstring automatically (`fn.__doc__`) as the MCP tool description!
+   - `MiniMCPClient` never touches `server._tools` directly—it serializes JSON-RPC strings via `_send(...)` and receives JSON-RPC responses back from `server.handle_json(...)`.
+   - Tests 4 calls: `tools/list`, valid `tools/call`, missing argument (`error -32602`), and unknown tool (`error -32602`).
 
 ---
 
 ## Part 4: Guide for `exercise_20.py`
 
-Open [exercise_20.py](exercise_20.py) and complete `MCPToolServer`:
-1. `tool(self, name, description)`: return a decorator that stores `{"name": name, "description": description, "fn": fn}` in `self._tools[name]` and returns `fn`.
-2. `handle_request(self, request)`:
-   - Read `req_id = request.get("id")` and `method = request.get("method")`.
-   - If `method == "tools/list"`, return `{"jsonrpc": "2.0", "id": req_id, "result": {"tools": [...]}}`.
-   - If `method == "tools/call"`, extract `params["name"]` and `params.get("arguments", {})`:
-     - If unknown tool -> return JSON-RPC `"error"` with `code: -32602`.
-     - Otherwise call `fn(**arguments)` (catching `TypeError` for bad args) and return `"result": {"content": output}`.
-   - For any other method -> return `"error"` with `code: -32601`.
+In [exercise_20.py](exercise_20.py), complete `MCPToolServer`:
+1. **`tool(self, name, description)`**
+   - Define `def decorator(fn):`, store `self._tools[name] = {"name": name, "description": description, "fn": fn}`, and `return fn`.
+2. **`handle_request(self, request)`**
+   - Handle `"tools/list"` -> return `{"jsonrpc": "2.0", "id": req_id, "result": {"tools": [...]}}` (note: do **not** include the Python `"fn"` object inside the JSON-serializable tools list!).
+   - Handle `"tools/call"` -> look up tool; if missing return `error` with `code: -32602`; call `fn(**args)` inside `try / except TypeError` and return `result: {"content": output}`.
+   - Any other method -> return `error` with `code: -32601`.
 
-Run `example_20.py` and `exercise_20.py`:
+Run both files:
 ```bash
 python module_07_graphs_mcp_and_hitl/lessons/lesson_20_mcp_tool_servers_and_jsonrpc/example_20.py
 python module_07_graphs_mcp_and_hitl/lessons/lesson_20_mcp_tool_servers_and_jsonrpc/exercise_20.py
@@ -90,10 +88,11 @@ python module_07_graphs_mcp_and_hitl/lessons/lesson_20_mcp_tool_servers_and_json
 
 ## Common Pitfalls
 
-1. **Decorator forgetting `return fn`:** If your decorator forgets `return fn`, the decorated function turns into `None` when called directly!
-2. **Exposing raw tracebacks across RPC boundaries:** Return clean JSON-RPC error objects (`code`, `message`) instead of leaking internal stack traces or secrets to the agent.
+1. **Forgetting `return fn` inside a decorator:** Causes the decorated function name to become `None`!
+2. **Putting non-JSON-serializable function objects into `tools/list` results:** Only serialize `name`, `description`, and schema metadata (`dict`/`list`/`str`), never the Python callable itself.
+3. **Not catching `TypeError` on `fn(**args)`:** Missing or unexpected JSON arguments from an LLM raise `TypeError`—catch it and return JSON-RPC error `-32602`.
 
 ### Quick Check Questions
-1. How does `@server.tool()` avoid manually maintaining a separate registration table?
-2. What are the two core MCP tool methods (`tools/...`)?
-3. Why is decoupling tools into MCP servers safer than running everything inside one monolithic agent process?
+1. Why does `@server.tool("ping")` require 3 nested function levels (`tool -> decorator -> fn`)? *(Answer: Because `@server.tool("ping")` is called with arguments first, returning the decorator that then receives `fn`.)*
+2. What do `tools/list` and `tools/call` do in MCP? *(Answer: `tools/list` discovers available tool schemas; `tools/call` executes a named tool with arguments.)*
+3. Why does MCP separate the agent "brain" from tool "hands"? *(Answer: Security isolation, reusability across agents, and cleaner context management.)*
