@@ -1,11 +1,12 @@
 """Lesson 22 Exercise: Implement a Bounded Multi-Agent Supervisor Router.
 
 Goal:
-Practice coordinating specialist worker functions via handoff packets while
-enforcing a hard `max_handoffs` budget so cyclic handoffs cannot spin forever.
+Practice coordinating specialist worker functions via structured handoff dictionaries
+while enforcing a hard `max_handoffs` budget so cyclic handoffs cannot spin forever.
 
 How to solve:
-1. Complete `SupervisorRouter` (`register` and `run`).
+1. Replace `raise NotImplementedError(...)` inside `SupervisorRouter.register` and
+   `SupervisorRouter.run` with your implementation.
 2. Run this file to verify:
        python module_08_enterprise_multi_agent_evals/lessons/lesson_22_multi_agent_orchestration_and_handoffs/exercise_22.py
 """
@@ -13,15 +14,23 @@ How to solve:
 from typing import Callable
 
 
+# Type alias for any worker function taking `(task, state)` and returning a handoff dict.
 WorkerFn = Callable[[str, dict[str, object]], dict[str, object]]
 
 
 class SupervisorRouter:
+    """Registry and bounded execution loop for specialist worker functions."""
+
     def __init__(self) -> None:
         self._workers: dict[str, WorkerFn] = {}
 
     def register(self, name: str, worker: WorkerFn) -> None:
-        """Register a specialist worker function under `name`."""
+        """Register a specialist worker function under `name`.
+
+        Worked Example:
+        - `router.register("research", fn)` stores `fn` in `self._workers["research"]`
+          so `run(...)` can look it up later by agent name.
+        """
         # TODO: Save `worker` in `self._workers[name]`
         raise NotImplementedError("Implement register()")
 
@@ -30,14 +39,26 @@ class SupervisorRouter:
 
         Each `worker(task, state)` returns `{"note": "...", "next_agent": "<name>" or None}`.
 
+        Worked Example 1 (Normal completion with `max_handoffs=4`):
+        - `"research"` returns `{"note": "researched ERR_503", "next_agent": "verify"}` (handoff #1)
+        - `"verify"` returns `{"note": "verified ok", "next_agent": None}` (handoff #2)
+        - Returns:
+          `{"completed": True, "trace": ["research", "verify"], "notes": ["researched ERR_503", "verified ok"]}`
+
+        Worked Example 2 (Ping-pong loop with `max_handoffs=3`):
+        - `"a"` -> `"b"` -> `"a"` consumes 3 handoffs; before running `"b"` a 4th time,
+          `handoffs >= max_handoffs` (`3 >= 3`) triggers early exit:
+          `{"completed": False, "reason": "max_handoffs", "trace": ["a", "b", "a"], "notes": ["ping", "pong", "ping"]}`
+
         Step-by-step hints:
-        1. Maintain `notes: list[str] = []`, `trace: list[str] = []`, `state = {"notes": notes}`.
+        1. Maintain `notes: list[str] = []`, `trace: list[str] = []`, `state: dict[str, object] = {"notes": notes}`.
         2. Start `current: str | None = start_agent` and `handoffs = 0`.
         3. `while current is not None:`
-           - If `handoffs >= max_handoffs`: return `{"completed": False, "reason": "max_handoffs", "trace": trace, "notes": notes}`
-           - Increment `handoffs += 1`, append `current` to `trace`.
+           - Check budget BEFORE running the worker:
+             `if handoffs >= max_handoffs: return {"completed": False, "reason": "max_handoffs", "trace": trace, "notes": notes}`
+           - Increment `handoffs += 1` and append `current` to `trace`.
            - Call `res = self._workers[current](task, state)`.
-           - Append `str(res["note"])` to `notes` and set `current = res.get("next_agent")`.
+           - Append `str(res["note"])` to `notes` and set `current = res.get("next_agent")` (using `# type: ignore[assignment]` or casting if needed).
         4. Return `{"completed": True, "trace": trace, "notes": notes}`.
         """
         # TODO: Implement run
@@ -50,12 +71,13 @@ def run_checks() -> None:
     router.register("research", lambda task, st: {"note": f"researched {task}", "next_agent": "verify"})
     router.register("verify", lambda task, st: {"note": "verified ok", "next_agent": None})
 
+    # Normal bounded handoff: research -> verify -> None (2 steps <= max_handoffs=4)
     out = router.run("research", "ERR_503", max_handoffs=4)
     assert out["completed"] is True
     assert out["trace"] == ["research", "verify"]
     assert out["notes"] == ["researched ERR_503", "verified ok"]
 
-    # Ping-pong loop must stop safely at max_handoffs
+    # Ping-pong loop must stop safely at max_handoffs=3 (runs "a", "b", "a", then stops before step 4)
     loop_router = SupervisorRouter()
     loop_router.register("a", lambda t, s: {"note": "ping", "next_agent": "b"})
     loop_router.register("b", lambda t, s: {"note": "pong", "next_agent": "a"})

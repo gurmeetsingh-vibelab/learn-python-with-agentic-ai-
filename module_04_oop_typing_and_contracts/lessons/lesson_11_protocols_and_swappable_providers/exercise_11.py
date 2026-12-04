@@ -1,11 +1,13 @@
 """Lesson 11 Exercise: Build Swappable MemoryStore Implementations.
 
 Goal:
-Practice implementing two classes that satisfy the same `Protocol` contract,
+Practice implementing two independent classes (`InMemoryStore` and `ReadOnlyStore`)
+that satisfy the exact same `MemoryStore(Protocol)` contract without inheritance,
 including raising `PermissionError` when a read-only store blocks writes.
 
 How to solve:
-1. Complete `InMemoryStore` and `ReadOnlyStore`.
+1. Replace `raise NotImplementedError(...)` inside `InMemoryStore.save`,
+   `InMemoryStore.load`, `ReadOnlyStore.save`, and `ReadOnlyStore.load`.
 2. Run this file to verify:
        python module_04_oop_typing_and_contracts/lessons/lesson_11_protocols_and_swappable_providers/exercise_11.py
 """
@@ -14,6 +16,8 @@ from typing import Protocol
 
 
 class MemoryStore(Protocol):
+    """Contract for any key-value store that supports `save()` and `load()`."""
+
     def save(self, key: str, value: str) -> None: ...
     def load(self, key: str) -> str | None: ...
 
@@ -25,12 +29,25 @@ class InMemoryStore:
         self._data: dict[str, str] = {}
 
     def save(self, key: str, value: str) -> None:
-        """Save `value` under `key` inside `self._data`."""
+        """Save `value` under `key` inside `self._data`.
+
+        Worked Example:
+        - Calling `store.save("last_tool", "search_kb")` stores `"search_kb"` at
+          `self._data["last_tool"]`.
+        """
         # TODO: Implement save
         raise NotImplementedError("Implement InMemoryStore.save()")
 
     def load(self, key: str) -> str | None:
-        """Return stored value for `key`, or None if missing (use `.get(key)`)."""
+        """Return stored value for `key`, or `None` if missing.
+
+        Worked Example:
+        - `store.load("last_tool")` -> `"search_kb"`
+        - `store.load("missing")`   -> `None`
+
+        Hint: Use `self._data.get(key)` instead of `self._data[key]` so missing
+        keys return `None` cleanly instead of raising `KeyError`.
+        """
         # TODO: Implement load
         raise NotImplementedError("Implement InMemoryStore.load()")
 
@@ -39,20 +56,28 @@ class ReadOnlyStore:
     """Read-only memory store that allows `load()` but forbids `save()`."""
 
     def __init__(self, initial_data: dict[str, str]) -> None:
+        # Defensive copy (`dict(initial_data)`) prevents external mutations to
+        # `initial_data` from silently changing this read-only store later.
         self._data = dict(initial_data)
 
     def save(self, key: str, value: str) -> None:
-        """Raise `PermissionError('Store is read-only')`."""
+        """Raise `PermissionError('Store is read-only')`.
+
+        Worked Example:
+        - Calling `ro.save("policy", "v2")` must immediately raise
+          `PermissionError("Store is read-only")`.
+        """
         # TODO: Raise PermissionError
         raise NotImplementedError("Implement ReadOnlyStore.save()")
 
     def load(self, key: str) -> str | None:
-        """Return stored value for `key`, or None if missing."""
+        """Return stored value for `key`, or `None` if missing (use `.get(key)`)."""
         # TODO: Implement load
         raise NotImplementedError("Implement ReadOnlyStore.load()")
 
 
 def read_from_store(store: MemoryStore, key: str) -> str | None:
+    """Dependency-injected helper accepting ANY `MemoryStore`-compatible object."""
     return store.load(key)
 
 
@@ -61,10 +86,12 @@ def run_checks() -> None:
     mem = InMemoryStore()
     mem.save("last_tool", "search_kb")
     assert read_from_store(mem, "last_tool") == "search_kb"
+    # Missing key must return None (not raise KeyError)
     assert read_from_store(mem, "missing") is None
 
     ro = ReadOnlyStore({"policy": "v1"})
     assert read_from_store(ro, "policy") == "v1"
+    # Negative test: confirm ReadOnlyStore.save() blocks writes with PermissionError
     try:
         ro.save("policy", "v2")
         raise AssertionError("Expected PermissionError for ReadOnlyStore.save()")

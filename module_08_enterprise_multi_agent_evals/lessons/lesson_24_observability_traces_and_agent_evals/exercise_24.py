@@ -2,10 +2,11 @@
 
 Goal:
 Practice subsequence trajectory evaluation (checking required tools ran in order
-within `max_steps`) and computing a CI pass/fail scorecard.
+within `max_steps`) and computing a CI pass/fail scorecard with an empty-suite guard.
 
 How to solve:
-1. Complete `score_trajectory` and `compute_eval_scorecard`.
+1. Replace `raise NotImplementedError(...)` inside `score_trajectory` and
+   `compute_eval_scorecard` with your implementation.
 2. Run this file to verify:
        python module_08_enterprise_multi_agent_evals/lessons/lesson_24_observability_traces_and_agent_evals/exercise_24.py
 """
@@ -15,7 +16,14 @@ def score_trajectory(required_tools: list[str], actual_tools: list[str], max_ste
     """Return True iff `len(actual_tools) <= max_steps` and every tool in `required_tools`
     appears in `actual_tools` in the same relative order.
 
-    Hint:
+    Worked Examples:
+    - `required=["read_logs", "verify"]`, `actual=["read_logs", "read_metrics", "verify"]`, `max_steps=4`:
+      - `len(actual)` is `3 <= 4`.
+      - `"read_logs" in it` consumes index 0; `"verify" in it` continues forward and finds index 2 -> `True`!
+    - `required=["read_logs", "verify"]`, `actual=["verify", "read_logs"]`, `max_steps=4`:
+      - `"read_logs" in it` consumes past `"verify"` to index 1; `"verify" in it` finds nothing left -> `False`!
+
+    Step-by-step hints:
     ```python
     if len(actual_tools) > max_steps:
         return False
@@ -31,8 +39,21 @@ def compute_eval_scorecard(case_results: list[dict[str, object]], min_pass_rate:
     """Compute summary metrics across eval cases.
 
     Return:
-    {"total": total, "passed": passed, "pass_rate": round(pass_rate, 4), "ci_pass": pass_rate >= min_pass_rate}
+    `{"total": total, "passed": passed, "pass_rate": round(pass_rate, 4), "ci_pass": pass_rate >= min_pass_rate}`
     (If `case_results` is empty, `pass_rate = 0.0` and `ci_pass = False`.)
+
+    Worked Example:
+    - Input: `[{"passed": True}, {"passed": True}, {"passed": False}]`, `min_pass_rate=0.6`
+    - `total = 3`, `passed = 2`, `pass_rate = 2 / 3 = 0.666666...` -> `round(pass_rate, 4) == 0.6667`
+    - `0.666666... >= 0.6` -> `ci_pass = True`
+    - Output: `{"total": 3, "passed": 2, "pass_rate": 0.6667, "ci_pass": True}`
+
+    Step-by-step hints:
+    1. `total = len(case_results)`
+    2. `passed = sum(1 for r in case_results if r["passed"])`
+    3. Guard against zero division: `pass_rate = (passed / total) if total > 0 else 0.0`
+    4. Return `{"total": total, "passed": passed, "pass_rate": round(pass_rate, 4), "ci_pass": total > 0 and pass_rate >= min_pass_rate}`
+       (note: if `min_pass_rate > 0`, `pass_rate >= min_pass_rate` is already `False` when `total == 0`).
     """
     # TODO: Implement compute_eval_scorecard
     raise NotImplementedError("Implement compute_eval_scorecard()")
@@ -40,10 +61,14 @@ def compute_eval_scorecard(case_results: list[dict[str, object]], min_pass_rate:
 
 def run_checks() -> None:
     """Self-test checks: do not modify these assertions."""
+    # Subsequence order allows extra intermediate diagnostic steps when total <= max_steps
     assert score_trajectory(["read_logs", "verify"], ["read_logs", "read_metrics", "verify"], max_steps=4) is True
+    # Wrong order ("verify" before "read_logs") must fail
     assert score_trajectory(["read_logs", "verify"], ["verify", "read_logs"], max_steps=4) is False
+    # Exceeding step budget (`len == 2 > max_steps == 1`) must fail even if required tool ran
     assert score_trajectory(["read_logs"], ["read_logs", "extra"], max_steps=1) is False
 
+    # Scorecard checks rounding to 4 decimals and comparing pass_rate against min_pass_rate
     card_ok = compute_eval_scorecard([{"passed": True}, {"passed": True}, {"passed": False}], min_pass_rate=0.6)
     assert card_ok == {"total": 3, "passed": 2, "pass_rate": 0.6667, "ci_pass": True}
 

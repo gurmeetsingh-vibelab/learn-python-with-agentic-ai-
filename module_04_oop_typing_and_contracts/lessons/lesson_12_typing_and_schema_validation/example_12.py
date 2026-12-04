@@ -1,5 +1,12 @@
 """Lesson 12 Example: Runtime Schema Validation & LLM Self-Correction Loop.
 
+What this script demonstrates:
+- Part A: Why static type hints (`Literal[...]`) do NOT enforce rules at runtime,
+          how Python's `bool` is a subclass of `int` (`isinstance(True, int) == True`),
+          and how explicit runtime validators catch invalid enum values cleanly.
+- Part B: Running an LLM self-correction loop that catches `JSONDecodeError` /
+          `ValueError` and feeds the exact validation error back into the next turn.
+
 Run this file:
     python module_04_oop_typing_and_contracts/lessons/lesson_12_typing_and_schema_validation/example_12.py
 """
@@ -11,14 +18,20 @@ from typing import Literal
 
 @dataclass
 class TicketDecision:
+    """Validated triage decision produced by an LLM."""
+
+    # `Literal[...]` tells static type checkers (mypy/pyright) that `action` may
+    # only be one of these two exact strings — Python does NOT check this at runtime!
     action: Literal["auto_resolve", "escalate"]
     confidence: float
     summary: str
 
 
 def validate_decision(raw_json: str) -> TicketDecision:
-    """Parse JSON and enforce strict field, enum, and range rules."""
-    data = json.loads(raw_json)  # Raises JSONDecodeError on broken JSON
+    """Parse JSON and enforce strict field, enum, and range rules at runtime."""
+    # `json.loads` converts a JSON string into Python dicts/lists/primitives
+    # (or raises `json.JSONDecodeError` if the JSON syntax itself is broken).
+    data = json.loads(raw_json)
     if not isinstance(data, dict):
         raise ValueError("Output must be a JSON object")
 
@@ -27,12 +40,16 @@ def validate_decision(raw_json: str) -> TicketDecision:
         raise ValueError("Field 'action' must be 'auto_resolve' or 'escalate'")
 
     confidence = data.get("confidence")
+    # CRITICAL TRAP: `bool` subclasses `int` in Python (`isinstance(True, int)` is True!).
+    # Always reject `bool` BEFORE checking `isinstance(..., (int, float))`.
     if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
         raise ValueError("Field 'confidence' must be a number")
+    # Chained comparison checks lower AND upper bounds in one readable expression.
     if not (0.0 <= float(confidence) <= 1.0):
         raise ValueError("Field 'confidence' must be between 0.0 and 1.0")
 
     summary = data.get("summary")
+    # `.strip()` ensures whitespace-only strings like `"   "` are rejected as empty.
     if not isinstance(summary, str) or not summary.strip():
         raise ValueError("Field 'summary' must be a non-empty string")
 
@@ -61,7 +78,9 @@ def main() -> None:
     ]
 
     feedback = ""
+    # `enumerate(..., start=1)` yields 1-based attempt numbers alongside each output.
     for attempt, raw_output in enumerate(simulated_llm_outputs, start=1):
+        # `{feedback!r}` formats `feedback` with `repr()` so quotes show clearly.
         print(f"[Attempt {attempt}] Raw LLM output (feedback={feedback!r}): {raw_output}")
         try:
             decision = validate_decision(raw_output)

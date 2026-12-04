@@ -2,148 +2,183 @@
 
 ---
 
-## Part 1: Core Python — Variables, Primitive Types, Strings & F-Strings
+## Glossary: Key Terms Used in This Lesson
 
-### 1.1 How Python Executes Your Code & Stores Variables
-When you run `python file.py`, Python reads your file from **top to bottom, one line at a time**.
-Whenever you write `=`, Python evaluates the **right side first**, creates a value in memory, and attaches the **left-side name** (the variable) to it:
+| Term | Plain-English Meaning |
+| :--- | :--- |
+| **Variable** | A named label attached to a value in memory so you can reuse or update it (`agent_name = "Bot"`). |
+| **Data Type** | The kind of value stored (`str` text, `int` whole number, `float` decimal, `bool` True/False). |
+| **Immutable** | Cannot be altered in place (`str` is immutable—`.strip()` returns a *new* string instead of changing the original). |
+| **Method** | A built-in action attached to a value with a dot, like `" hi ".strip()` or `text.split()`. |
+| **Escape Character (`\n`)** | A special backslash code inside strings—`\n` represents a **newline** (pressing Enter). |
+| **F-String** | A string starting with `f"..."` that lets you insert variables and expressions directly inside `{ }`. |
+| **Function (`def`)** | A named reusable block of code (`def main() -> None:`). Covered deeply in Lesson 03. |
+| **Comment (`#`) / Docstring (`"""`)** | Notes ignored by Python (`#`) or documentation strings (`"""..."""`) explaining what code does. |
+| **LLM** | Large Language Model—an AI engine (like Gemini, GPT, or Claude) that predicts text/JSON from a prompt. |
+| **Prompt** | The text instructions and user input sent to an LLM. |
+| **System Prompt vs. User Prompt** | `system_prompt` sets permanent rules/role; `user_prompt` carries the current user's question or ticket. |
+| **Temperature** | A number (`0.0`–`1.0+`) controlling randomness: `0.1` = focused/consistent; `0.9` = creative/varied. |
+| **Token** | A piece of a word (~4 English characters on average) used by LLMs to measure length limits and API cost. |
 
+---
+
+## Part 1: Core Python — Every Concept & Syntax Used in Lesson 01
+
+### 1.1 How Python Reads Files, Comments & Functions
+When you run `python example_01.py`, Python reads from **top to bottom**:
+- Lines starting with **`#`** are **comments**—Python skips them; they exist for humans.
+- Triple-quoted blocks **`"""..."""`** at the top of a file or function are **docstrings** explaining purpose.
+- **`def main() -> None:`** groups our example steps into a function named `main` (`-> None` means it prints output and returns nothing).
+- **`if __name__ == "__main__":`** at the very bottom tells Python: *"Run `main()` only when someone executes this file directly, NOT if another file imports it."*
+
+### 1.2 Variables & Assignment (`=`)
+In Python, **`=` means assignment (store)**, NOT mathematical equality (`==` checks equality!):
 ```python
 agent_name = "TriageBot"
 max_steps = 4
-max_steps = max_steps + 1   # Right side: 4 + 1 = 5; rebinds `max_steps` to 5
+max_steps = max_steps + 1   # Evaluates right side (4 + 1 = 5), then updates `max_steps` to 5
 print(max_steps)            # Output: 5
 ```
 
-**Variable Naming Rules (`snake_case`):**
-- Allowed: letters, digits, and underscores (`_`). Cannot start with a digit (`1st_step` is a `SyntaxError`).
-- Case-sensitive: `step` and `Step` are two different variables.
-- Convention: use lowercase words separated by underscores (`user_query`, `max_tokens`), and ALL_CAPS for constants that shouldn't change (`DEFAULT_TIMEOUT = 30`).
+**Naming Rules (`snake_case`):**
+- Use letters, digits, and `_`. Cannot start with a digit (`1step` fails) and cannot contain spaces (`max steps` fails).
+- Case-sensitive (`max_steps` != `Max_Steps`).
+- Standard style: lowercase words with underscores (`raw_user_ticket`, `clean_ticket`).
 
-### 1.2 The 4 Core Primitive Data Types
-Every piece of data in Python has a type. You can inspect any value's type with `type(value)`:
+### 1.3 The 4 Core Primitive Types & `type(x).__name__`
+Every value in Python has a type. Calling `type(value)` inspects it, and `.__name__` extracts its short name as text:
 
-| Type | Name | Examples | Notes & Edge Cases |
-| :--- | :--- | :--- | :--- |
-| `str` | String (text) | `"hello"`, `'E402'`, `"""multi\nline"""` | Immutable text inside matching single, double, or triple quotes |
-| `int` | Integer | `0`, `5`, `-12`, `10_000` | Whole numbers of unlimited size; underscores make large numbers readable |
-| `float` | Floating-point | `0.1`, `3.14`, `-0.005` | Decimal numbers (note: `0.1 + 0.2 == 0.30000000000000004` due to binary float math) |
-| `bool` | Boolean | `True`, `False` | Must start with capital `T` / `F`; used for conditions and flags |
+```python
+clean_name = "Asha"    # str   -> text inside quotes
+lessons_done = 1       # int   -> whole number (no decimal point)
+hours_studied = 1.5    # float -> decimal number
+is_ready = True        # bool  -> only True or False (capital T / F!)
+
+print(type(clean_name))           # <class 'str'>
+print(type(clean_name).__name__)  # str
+```
 
 **Type Conversion (Casting):**
-Input coming from files, CLI, or web forms arrives as text (`str`). Convert explicitly before doing math:
+Convert text numbers before doing math:
 ```python
-raw_steps = "5"
-steps = int(raw_steps)          # "5" -> 5
-temp = float("0.2")             # "0.2" -> 0.2
-label = str(404)                # 404 -> "404"
-has_text = bool("hello")        # True (non-empty strings are truthy; "" is False)
+steps = int("5")        # "5" -> 5
+temp = float("0.1")     # "0.1" -> 0.1
+code = str(503)         # 503 -> "503"
 ```
 
-### 1.3 Arithmetic & Integer Division (`/` vs `//`)
+### 1.4 Strings, Quotes (`'...'` vs `"..."`), `\n` & Parenthesized Joining
+Notice two handy Python string tricks used in `example_01.py`:
+
+1. **Mixing single and double quotes cleanly:**
+   If your text contains double quotes (like JSON `"intent"`), wrap the outer string in **single quotes `'...'`** so Python doesn't get confused where the string ends:
+   ```python
+   json_hint = 'Respond in JSON like: {"intent": "<category>"}'
+   ```
+2. **Joining multi-line strings inside `( ... )`:**
+   Inside parentheses `( )`, placing string literals on consecutive lines **without commas** automatically glues them into one string:
+   ```python
+   system_prompt = (
+       "Line 1\n"
+       "Line 2"
+   )
+   # Result: "Line 1\nLine 2"  (Two lines because of \n!)
+   ```
+   *(Be careful: adding a comma at the end of a line inside `(...)` turns it into a `tuple`, not a `str`!)*
+3. **String repetition (`*`):**
+   Used in `exercise_01.py`: `"a" * 40` repeats `"a"` 40 times (`"aaaa...a"`).
+
+### 1.5 Essential String Methods & Built-in Functions (`strip`, `split`, `len`, `max`)
+- **`.strip()`**: Removes spaces, tabs, and `\n` newlines from the **start and end** of a string. Remember: strings are **immutable**, so save the returned value (`clean = raw.strip()`).
+- **`.lower()` / `.upper()`**: Converts text to lowercase or uppercase.
+- **`.split()`**: Splits a sentence on spaces/newlines into a list of words (`"a b c".split()` -> `["a", "b", "c"]`).
+- **`len(x)`**: Counts characters in a `str` (`len("hi")` -> `2`) OR words in a `list` (`len("hi there".split())` -> `2`).
+- **`max(a, b)`**: Returns the bigger value (`max(1, 0)` -> `1`).
+
+### 1.6 Arithmetic (`/` vs `//`) & Operator Precedence
 ```python
-print(10 / 4)    # 2.5  (true float division)
-print(10 // 4)   # 2    (floor integer division -> drops decimal)
-print(10 % 4)    # 2    (modulo -> remainder)
-print(2 ** 3)    # 8    (exponentiation)
+print(10 / 4)    # 2.5  (normal division -> always gives float)
+print(10 // 4)   # 2    (integer floor division -> drops remainder)
+print((67 / 1000) * 0.0005)  # Parentheses control order of operations clearly
 ```
 
-### 1.4 Strings, Indexing, Slicing & Essential Methods
-Strings are sequences of characters, indexed starting at **`0`**:
+### 1.7 F-Strings & Number Formatting (`:.1f`, `:.6f`)
+Putting **`f`** before the opening quote lets you embed variables and format numbers right inside `{ }`:
 ```python
-code = "ERR-503"
-print(code[0])      # 'E'   (first character)
-print(code[-1])     # '3'   (last character)
-print(code[0:3])    # 'ERR' (slice from index 0 up to—not including—3)
-```
+temperature = 0.1
+cost = 0.0000335
 
-Everyday string methods you will use constantly in AI engineering:
-```python
-raw = "   Urgent: CHECKOUT Failed!  \n"
-print(raw.strip())                       # "Urgent: CHECKOUT Failed!"
-print(raw.strip().lower())               # "urgent: checkout failed!"
-print(raw.strip().replace("!", "."))     # "Urgent: CHECKOUT Failed."
-print(raw.strip().split())               # ['Urgent:', 'CHECKOUT', 'Failed!']
-print(len("hello"))                      # 5 (character count)
+print(f"temp={temperature:.1f}")    # temp=0.1       (1 decimal place)
+print(f"cost=${cost:.6f}")          # cost=$0.000034 (6 decimal places, rounded)
 ```
-> **Important:** Strings are **immutable**. Calling `raw.strip()` does **not** change `raw`; it returns a brand-new cleaned string. Save it back (`clean = raw.strip()`)!
+Let's decode `:.6f`:
+- `:` starts the format rule.
+- `.6` means 6 digits after the decimal point.
+- `f` means fixed-point decimal number.
 
-### 1.5 F-Strings (Formatted String Literals)
-Put `f` before your opening quote and wrap expressions inside `{ }`:
-```python
-user = "Asha"
-tokens = 128
-cost = 0.00019234
-
-print(f"User={user}, Tokens={tokens}, Cost=${cost:.4f}")
-# Output: User=Asha, Tokens=128, Cost=$0.0002
-```
-You can run expressions right inside `{ }`:
-```python
-name = "  triage_bot "
-print(f"Agent: {name.strip().upper()}")   # Agent: TRIAGE_BOT
-```
+**Escaping literal `{ }` inside an f-string:**
+Inside an f-string, Python expects `{...}` to be a variable! If you need literal curly braces inside an f-string (for JSON), double them as `{{` and `}}`. Inside a normal string (without `f`), single `{` and `}` stay literal.
 
 ---
 
-## Part 2: Why This Matters in Agentic AI
+## Part 2: Agentic AI Concepts Explained Simply
 
-Every LLM call starts with **two ingredients**:
-1. **Model Configuration** (`model_name: str`, `temperature: float`, `max_tokens: int`, `strict_mode: bool`).
-   - `temperature = 0.0`–`0.2` produces focused, repeatable tool choices.
-   - `temperature = 0.7`–`1.0` produces creative brainstorming text—dangerous for strict JSON tool calls!
-2. **Prompt Templates** constructed dynamically by injecting user input, role instructions, and step budgets into multi-line strings.
+### 2.1 What Makes Something an "Agent" Instead of Just a Chatbot?
+- A **plain chatbot** takes one prompt and replies once.
+- An **AI agent** follows a goal across **multiple steps** (`max_steps`), decides which tools/actions to take, formats structured outputs (like JSON), and tracks token/cost limits so it stays safe and on-budget.
 
-### Worked Agentic Example: Escaping JSON Braces Inside F-Strings
-Because LLMs often need JSON output instructions inside an f-string prompt, notice how `{` and `}` work:
-```python
-agent = "TriageAgent"
-# Inside an f-string, literal { and } MUST be doubled as {{ and }}
-prompt = f"""You are {agent}.
-Return valid JSON matching: {{"intent": "<category>", "confidence": 0.95}}"""
-```
-Or keep the static JSON line as a normal string (without `f`) and concatenate/join lines cleanly.
+### 2.2 Anatomy of an Agent Prompt (`system_prompt` + `user_prompt`)
+Every production prompt separates **instructions** from **user data**:
+1. **`system_prompt`**: Defines who the agent is (`SupportTriageBot`), its operating constraints (`temperature=0.1, max_steps=4, strict_mode=True`), and the exact output format (`{"intent": ..., "confidence": ...}`).
+2. **`user_prompt`**: Injects the cleaned live input (`clean_ticket`).
 
-### Token & Cost Estimation Math
-LLM context limits and billing are measured in **tokens** (~4 characters in English on average):
-- `estimated_tokens = max(1, len(text) // 4)` (using `//` guarantees an integer, and `max(1, ...)` ensures short non-empty prompts count as at least `1` token).
-- `cost_usd = (estimated_tokens / 1000) * price_per_1k_tokens`.
+### 2.3 Why `temperature`, `max_steps`, and Token Estimation Matter
+- **`temperature = 0.1`:** Agents must emit valid JSON and pick the right tool reliably—high randomness (`0.9`) breaks structured outputs.
+- **`max_steps = 4`:** Hard safety limit preventing runaway loops.
+- **Tokens & Cost Telemetry:** LLM APIs limit total prompt+reply tokens and bill per 1,000 (or 1,000,000) tokens. Estimating `max(1, len(text) // 4)` lets you track and budget prompt size before calling a paid API!
 
 ---
 
-## Part 3: Walkthrough of `example_01.py`
+## Part 3: Line-by-Line Walkthrough of `example_01.py`
 
-Open [example_01.py](example_01.py) and trace what happens line by line:
-1. **Part A (`Simple Python Basics`):**
-   - Creates `learner_name` (with extra leading/trailing spaces), `lessons_done` (`int`), `hours_studied` (`float`), and `is_ready` (`bool`).
-   - Calls `.strip()` to clean `learner_name` into `clean_name`, then prints values and their runtime types (`type(x).__name__`).
-2. **Part B (`Agentic Prompt & Telemetry`):**
-   - Configures `agent_name`, `model_name`, `temperature = 0.1`, `max_steps = 4`, `strict_mode = True`.
-   - Cleans `raw_user_ticket` with `.strip()` so accidental whitespace/newlines don't pollute the prompt.
-   - Combines `system_prompt` and `user_prompt` into `full_prompt`.
-   - Computes word count (`len(full_prompt.split())`), approximate token count (`len(full_prompt) // 4`), and estimated dollar cost formatted to 6 decimal places (`${estimated_cost_usd:.6f}`).
+Open [example_01.py](example_01.py) and trace its execution:
+1. **Part A (Lines 12–24):**
+   - Assigns `learner_name = "  Asha  "` (`str`), `lessons_done = 1` (`int`), `hours_studied = 1.5` (`float`), `is_ready = True` (`bool`).
+   - `clean_name = learner_name.strip()` removes the extra spaces -> `"Asha"`.
+   - Prints values and their runtime type names via `type(...).__name__`.
+2. **Part B (Lines 30–60):**
+   - Sets agent config variables (`agent_name`, `model_name`, `temperature`, `max_steps`, `strict_mode`).
+   - Cleans `raw_user_ticket` (`"   My invoice...\n"`) using `.strip()`.
+   - Builds `system_prompt` using parenthesized string concatenation—lines 1–2 are f-strings ending with `\n`, while line 3 is a plain single-quoted string so `{"intent": ...}` needs no `{{ }}` escaping!
+   - Joins `system_prompt` and `user_prompt` with `\n\n` (a blank line between them).
+   - Computes `word_count = len(full_prompt.split())`, `estimated_tokens = max(1, len(full_prompt) // 4)`, and `estimated_cost_usd = (estimated_tokens / 1000) * 0.0005`.
 
 ---
 
-## Part 4: Guide for `exercise_01.py`
+## Part 4: Step-by-Step Guide for `exercise_01.py`
 
-In [exercise_01.py](exercise_01.py), you implement two functions:
+Open [exercise_01.py](exercise_01.py). Look at the signature of both tasks:
 
-1. **`build_agent_prompt(agent_role, user_query, max_steps, allow_tools)`**
-   - **Input example:** `("  Security Auditor  ", "  Check S3 bucket policy \n", 3, True)`
-   - **Expected output:**
-     ```text
-     Role: Security Auditor
-     ToolsEnabled: True
-     MaxSteps: 3
-     Query: Check S3 bucket policy
+### Task 1: `build_agent_prompt(agent_role: str, user_query: str, max_steps: int, allow_tools: bool) -> str`
+- **What `-> str` means:** The function must `return` a string.
+- **Steps:**
+  1. Clean both text inputs: `clean_role = agent_role.strip()` and `clean_query = user_query.strip()`.
+  2. Return a 4-line f-string matching the exact labels:
+     ```python
+     return (
+         f"Role: {clean_role}\n"
+         f"ToolsEnabled: {allow_tools}\n"
+         f"MaxSteps: {max_steps}\n"
+         f"Query: {clean_query}"
+     )
      ```
-   - **Approach:** Strip both string parameters first, then return a single f-string with `\n` separators.
+  *(Notice there is NO trailing `\n` after `Query: {clean_query}`!)*
 
-2. **`estimate_prompt_tokens(prompt_text)`**
-   - **Edge case:** `""` or `"   "` (whitespace-only) must return `0`.
-   - **Normal case:** `"hi"` (`len=2`, `2 // 4 == 0`) must return `1`; `"a" * 40` (`40 // 4 == 10`) returns `10`.
-   - **Approach:** Check `if not prompt_text.strip(): return 0`, then `return max(1, len(prompt_text) // 4)`.
+### Task 2: `estimate_prompt_tokens(prompt_text: str) -> int`
+- **Steps:**
+  1. Check if `prompt_text` is empty or only spaces: `if not prompt_text.strip(): return 0`.
+  2. Otherwise return `max(1, len(prompt_text) // 4)`.
+- **How `run_checks()` tests your code:**
+  - `assert condition, message` verifies each test case (`"" -> 0`, `"   " -> 0`, `"hi" -> 1`, `"a" * 40 -> 10`). If any fails, Python prints the `AssertionError`.
 
 Run both files:
 ```bash
@@ -156,11 +191,13 @@ python module_01_python_agent_foundations/lessons/lesson_01_variables_prompts_an
 ## Common Pitfalls
 
 1. **Forgetting the `f` prefix:** `"{agent_name}"` prints literal `{agent_name}` instead of its value.
-2. **Calling `.strip()` without saving the result:** `ticket.strip()` alone leaves `ticket` unchanged because strings are immutable.
-3. **Mixing `str` and `int`:** `"4" + 1` raises `TypeError`; convert with `int("4")` first.
-4. **Unescaped `{ }` inside f-strings:** Put `{{` and `}}` when an f-string needs literal JSON braces.
+2. **Adding commas inside parenthesized multi-line strings:** `("a\n", "b")` creates a 2-item `tuple`, NOT a single string! Omit commas to concatenate lines into one `str`.
+3. **Calling `.strip()` without reassigning:** `ticket.strip()` alone does not modify `ticket`.
+4. **Mixing `str` and `int`:** `"4" + 1` raises `TypeError`; convert with `int("4")` first.
 
 ### Quick Check Questions
-1. What is printed by `x = "  Hi  "; x.strip(); print(repr(x))`? *(Answer: `'  Hi  '` — strings are immutable unless reassigned!)*
-2. What is the difference between `9 / 4` and `9 // 4`? *(Answer: `2.25` vs `2`.)*
-3. Why do tool-calling agents prefer `temperature = 0.1` over `0.9`? *(Answer: Low temperature keeps tool selection and JSON formatting consistent.)*
+1. What is printed by `x = "  Hi  "; x.strip(); print(repr(x))`? *(Answer: `'  Hi  '` — strings are immutable until saved back!)*
+2. Why does line 44 of `example_01.py` wrap the JSON text in `'...'` without an `f` prefix? *(Answer: Single quotes let double quotes `"intent"` appear cleanly inside, and omitting `f` lets `{ }` stay literal JSON without `{{ }}`.)*
+3. What is the difference between `9 / 4` and `9 // 4`? *(Answer: `2.25` vs `2`.)*
+4. What does `max(1, len("hi") // 4)` evaluate to, and why do we use `max(1, ...)`? *(Answer: `1`, because `2 // 4 == 0`, and non-empty prompts still cost at least 1 token.)*
+5. What does `if __name__ == "__main__":` do? *(Answer: Runs `main()` / `run_checks()` only when the file is executed directly, not when imported.)*

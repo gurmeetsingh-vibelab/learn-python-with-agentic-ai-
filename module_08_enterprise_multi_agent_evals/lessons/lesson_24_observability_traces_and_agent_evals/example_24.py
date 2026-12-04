@@ -1,5 +1,12 @@
 """Lesson 24 Example: Context Managers & Metrics -> Trace Spans & Agent Evals.
 
+What this script demonstrates:
+- Part A: Building a custom `with timed_block(...):` context manager using
+          `@contextmanager`, `Iterator[None]`, `time.perf_counter()`, and `try / finally`.
+- Part B: OpenTelemetry-style `TraceCollector` recording child `Span`s (including
+          `status="error"` on exceptions via bare `raise`), plus automated trajectory
+          evaluation (`iter()` subsequence matching + `max_steps`) and a CI pass-rate scorecard.
+
 Run this file:
     python module_08_enterprise_multi_agent_evals/lessons/lesson_24_observability_traces_and_agent_evals/example_24.py
 """
@@ -12,17 +19,25 @@ from typing import Iterator
 
 @contextmanager
 def timed_block(label: str) -> Iterator[None]:
-    """Simple context manager measuring elapsed milliseconds."""
+    """Simple context manager measuring elapsed milliseconds.
+
+    `Iterator[None]` indicates the generator yields no value (`yield` alone)
+    when used in `with timed_block("...") as ...:`.
+    """
+    # `perf_counter()` is a high-resolution monotonic timer ideal for elapsed durations.
     start = time.perf_counter()
     try:
-        yield
+        yield  # Execution pauses here while the `with` block body runs
     finally:
+        # `finally` ALWAYS runs—even if an exception occurs inside the `with` body.
         ms = (time.perf_counter() - start) * 1000
         print(f"  [Timer] {label}: {ms:.2f}ms")
 
 
 @dataclass
 class Span:
+    """Single timed unit of work inside a request trace (OpenTelemetry pattern)."""
+
     name: str
     duration_ms: float
     tokens: int
@@ -32,33 +47,40 @@ class Span:
 
 @dataclass
 class TraceCollector:
+    """Collects child `Span` records for one end-to-end agent request."""
+
     trace_id: str
+    # Per-instance fresh list so separate traces never share spans.
     spans: list[Span] = field(default_factory=list)
 
     @contextmanager
     def span(self, name: str, tokens: int = 0, cost_usd: float = 0.0) -> Iterator[None]:
+        """Time a named step and record its `Span` regardless of success or failure."""
         start = time.perf_counter()
         status = "ok"
         try:
             yield
         except Exception:
             status = "error"
-            raise
+            raise  # Bare `raise` re-raises the original exception with its full traceback
         finally:
             ms = round((time.perf_counter() - start) * 1000, 3)
             self.spans.append(Span(name=name, duration_ms=ms, tokens=tokens, cost_usd=cost_usd, status=status))
 
     def summary(self) -> dict[str, object]:
+        """Aggregate span count, total tokens, and rounded total USD spend."""
         return {
             "trace_id": self.trace_id,
             "span_count": len(self.spans),
             "total_tokens": sum(s.tokens for s in self.spans),
+            # `round(..., 6)` avoids binary float artifacts like `0.00030000000000000003`.
             "total_cost_usd": round(sum(s.cost_usd for s in self.spans), 6),
         }
 
 
 def run_eval_case(name: str, expected_tools: list[str], actual_tools: list[str], max_steps: int) -> dict[str, object]:
-    """Check whether required tools ran in order within max_steps."""
+    """Check whether required tools ran in order within `max_steps`."""
+    # `iter()` creates a one-way cursor; `req in it` advances forward to find each tool in order.
     it = iter(actual_tools)
     in_order = all(req in it for req in expected_tools)
     within_budget = len(actual_tools) <= max_steps
@@ -71,7 +93,7 @@ def main() -> None:
     # ------------------------------------------------------------------
     print("=== PART A: SIMPLE CONTEXT MANAGER TIMER ===")
     with timed_block("sample_compute"):
-        _ = sum(range(5000))
+        _ = sum(range(5000))  # `_` signals we discard the sum and only care about timing
     print()
 
     # ------------------------------------------------------------------
@@ -93,9 +115,11 @@ def main() -> None:
         run_eval_case("refund_flow", ["lookup_order", "issue_refund"], ["lookup_order", "issue_refund"], max_steps=4),
         run_eval_case("excessive_loop", ["read_logs"], ["read_logs", "read_logs", "read_logs", "read_logs"], max_steps=2),
     ]
+    # Generator expression inside `sum(...)` counts passing cases cleanly
     passed = sum(1 for r in eval_results if r["passed"])
     pass_rate = passed / len(eval_results)
     print("Eval cases:", eval_results)
+    # `:.2%` formats a ratio (e.g. 0.6667) as a percentage (`66.67%`)
     print(f"Scorecard -> {passed}/{len(eval_results)} passed (pass_rate={pass_rate:.2%})")
 
 

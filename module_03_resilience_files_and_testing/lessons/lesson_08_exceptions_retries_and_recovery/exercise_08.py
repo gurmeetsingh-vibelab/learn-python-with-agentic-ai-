@@ -1,11 +1,12 @@
 """Lesson 08 Exercise: Safe Input Parsing & Bounded Retry Helper.
 
 Goal:
-Practice catching specific exceptions (`ValueError`, `TypeError`) and building a
-reusable retry wrapper that returns structured `(success, message)` results.
+Practice catching specific exceptions (`(ValueError, TypeError)`), guarding against
+Python's `int(True) == 1` trap, and building a retry wrapper returning `(success, message)`.
 
 How to solve:
-1. Complete `safe_parse_positive_int` and `retry_operation`.
+1. Replace `raise NotImplementedError(...)` inside `safe_parse_positive_int` and
+   `retry_operation` with your implementation.
 2. Run this file to verify:
        python module_03_resilience_files_and_testing/lessons/lesson_08_exceptions_retries_and_recovery/exercise_08.py
 """
@@ -16,23 +17,34 @@ from typing import Callable
 def safe_parse_positive_int(raw_value: object) -> int | None:
     """Convert `raw_value` to a positive integer (> 0), or return None if invalid.
 
+    Worked Examples:
+    - `"42"` -> `42`
+    - `"0"`, `"-3"`, `"abc"`, `None`, `True` -> `None`
+
     Step-by-step hints:
-    1. Inside `try:`, convert `val = int(raw_value)` (note: `bool` like True shouldn't sneak in if you check `isinstance(raw_value, bool)` first!).
-    2. Catch `(ValueError, TypeError)` and return `None`.
-    3. If `val <= 0`, return `None`; otherwise return `val`.
+    1. Check `if isinstance(raw_value, bool): return None` FIRST (since `int(True)` is `1`!).
+    2. Inside `try:`, convert `val = int(raw_value)` (note `# type: ignore[arg-type]` if using mypy).
+    3. Catch `(ValueError, TypeError)` and `return None` (`ValueError` for `"abc"`, `TypeError` for `None`).
+    4. Check `if val <= 0: return None`, otherwise `return val`.
     """
     # TODO: Implement safe_parse_positive_int
     raise NotImplementedError("Implement safe_parse_positive_int()")
 
 
 def retry_operation(operation: Callable[[], str], max_attempts: int) -> tuple[bool, str]:
-    """Run `operation()` up to `max_attempts` times.
+    """Run `operation()` (0-arg function returning str) up to `max_attempts` times.
+
+    Worked Examples:
+    - Succeeds on 2nd try with `"recovered"` -> returns `(True, "recovered")`
+    - Fails all 2 tries raising `ValueError("bad upstream")` -> returns
+      `(False, "FAILED after 2 attempts: bad upstream")`
 
     Step-by-step hints:
-    1. Loop `for _ in range(max_attempts):`
-    2. Inside `try:`, call `result = operation()` and immediately `return (True, result)`.
-    3. Inside `except Exception as exc:`, save `last_error = str(exc)`.
-    4. After the loop ends, `return (False, f"FAILED after {max_attempts} attempts: {last_error}")`.
+    1. Initialize `last_error = ""`.
+    2. Use throwaway `_` when the loop index isn't needed: `for _ in range(max_attempts):`
+       - Inside `try:`, call `result = operation()` and `return (True, result)`.
+       - Inside `except Exception as exc:`, save `last_error = str(exc)`.
+    3. After the loop ends, `return (False, f"FAILED after {max_attempts} attempts: {last_error}")`.
     """
     # TODO: Implement retry_operation
     raise NotImplementedError("Implement retry_operation()")
@@ -42,6 +54,7 @@ def run_checks() -> None:
     """Self-test checks: do not modify these assertions."""
     assert safe_parse_positive_int("42") == 42
     assert safe_parse_positive_int(7) == 7
+    assert safe_parse_positive_int(True) is None
     assert safe_parse_positive_int("0") is None
     assert safe_parse_positive_int("-3") is None
     assert safe_parse_positive_int("abc") is None

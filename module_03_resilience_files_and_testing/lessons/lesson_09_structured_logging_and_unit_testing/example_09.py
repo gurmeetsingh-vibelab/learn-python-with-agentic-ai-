@@ -1,5 +1,10 @@
 """Lesson 09 Example: Structured Logging & Deterministic Agent Testing.
 
+What this script demonstrates:
+- Part A: Configuring `logging` (`basicConfig`, severity levels, named loggers).
+- Part B: Emitting JSON-formatted audit events (`json.dumps`), capturing exception
+          class names (`type(exc).__name__`), and testing with fake tool functions.
+
 Run this file:
     python module_03_resilience_files_and_testing/lessons/lesson_09_structured_logging_and_unit_testing/example_09.py
 """
@@ -9,12 +14,16 @@ import logging
 from typing import Callable
 
 
+# Configure logging once at startup:
+# - `level=logging.INFO` shows INFO, WARNING, ERROR, CRITICAL (hides DEBUG).
+# - `%(asctime)s`, `%(levelname)s`, `%(message)s` insert timestamp, level, and message strings.
+# - Note: `logging` writes to `stderr`, while `print()` writes to `stdout`.
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 logger = logging.getLogger("agent_audit")
 
 
 def log_agent_event(step: int, tool: str, status: str, detail: str) -> str:
-    """Serialize an agent step event as JSON and log it."""
+    """Serialize an agent step event as JSON (safe quoting!) and log it."""
     payload = {"step": step, "tool": tool, "status": status, "detail": detail}
     encoded = json.dumps(payload)
     if status == "error":
@@ -25,12 +34,13 @@ def log_agent_event(step: int, tool: str, status: str, detail: str) -> str:
 
 
 def run_agent_step(step: int, tool_name: str, tool_fn: Callable[[], str]) -> str:
-    """Execute one agent step with structured logging and safe error capture."""
+    """Execute one agent step via dependency-injected `tool_fn` with structured audit logging."""
     try:
         result = tool_fn()
         log_agent_event(step, tool_name, "ok", result)
         return result
     except Exception as exc:
+        # `type(exc).__name__` preserves the error class name (e.g. 'ConnectionError')
         err_msg = f"{type(exc).__name__}: {exc}"
         log_agent_event(step, tool_name, "error", err_msg)
         return f"OBSERVATION_ERROR: {err_msg}"
@@ -50,6 +60,7 @@ def main() -> None:
     # ------------------------------------------------------------------
     print("=== PART B: STRUCTURED LOGGING + FAKE TOOL TEST ===")
 
+    # Test doubles (fakes): deterministic replacements for real DB / network APIs
     def fake_healthy_tool() -> str:
         return "200 OK"
 
@@ -59,7 +70,7 @@ def main() -> None:
     obs1 = run_agent_step(1, "check_health", fake_healthy_tool)
     obs2 = run_agent_step(2, "query_db", fake_failing_tool)
 
-    # Simple inline verification (just like unittest assertions!)
+    # Simple inline assertions (the same idea as `unittest.TestCase`)
     assert obs1 == "200 OK"
     assert obs2 == "OBSERVATION_ERROR: ConnectionError: DB socket closed"
     print("Inline deterministic test checks passed!")

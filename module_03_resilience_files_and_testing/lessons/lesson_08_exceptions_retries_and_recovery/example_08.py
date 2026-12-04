@@ -1,5 +1,10 @@
 """Lesson 08 Example: Exceptions & Retries -> Resilient Agent Tool Execution.
 
+What this script demonstrates:
+- Part A: `try / except / else` safe division returning `float | None`.
+- Part B: Selective retry wrapper (`Callable[[], str]`) retrying transient `TimeoutError`
+          while failing fast on permanent `PermissionError`, plus `nonlocal` state.
+
 Run this file:
     python module_03_resilience_files_and_testing/lessons/lesson_08_exceptions_retries_and_recovery/example_08.py
 """
@@ -7,6 +12,7 @@ Run this file:
 from typing import Callable
 
 
+# `float | None` is a union type hint: returns a `float` OR `None`.
 def safe_divide(a: float, b: float) -> float | None:
     """Divide `a` by `b`, returning None cleanly if `b == 0`."""
     try:
@@ -14,9 +20,11 @@ def safe_divide(a: float, b: float) -> float | None:
     except ZeroDivisionError:
         return None
     else:
+        # `else:` runs ONLY when `try:` succeeded with no exception.
         return result
 
 
+# `Callable[[], str]` = a function taking ZERO arguments `[]` and returning a `str`.
 def call_tool_with_retry(tool_fn: Callable[[], str], max_attempts: int = 3) -> str:
     """Execute an external tool with bounded retries, returning an observation string."""
     last_error = ""
@@ -25,10 +33,11 @@ def call_tool_with_retry(tool_fn: Callable[[], str], max_attempts: int = 3) -> s
             output = tool_fn()
             return f"OK (attempt {attempt}): {output}"
         except TimeoutError as exc:
+            # `as exc` captures the exception object so `str(exc)` reads its message.
             last_error = str(exc)
             print(f"  [Attempt {attempt}/{max_attempts}] Transient TimeoutError -> retrying...")
         except PermissionError as exc:
-            # Permanent error: do NOT retry
+            # Permanent error: retrying won't grant permission -> fail fast!
             return f"TOOL_DENIED: {exc}"
     return f"TOOL_ERROR: Failed after {max_attempts} attempts ({last_error})"
 
@@ -48,6 +57,7 @@ def main() -> None:
     call_count = 0
 
     def flaky_metrics_api() -> str:
+        # `nonlocal` lets this nested function update `call_count` from `main()`.
         nonlocal call_count
         call_count += 1
         if call_count < 3:

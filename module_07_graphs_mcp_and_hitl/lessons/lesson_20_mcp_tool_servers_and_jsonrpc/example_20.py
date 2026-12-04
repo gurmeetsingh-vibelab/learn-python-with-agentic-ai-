@@ -1,20 +1,32 @@
 """Lesson 20 Example: Decorators & JSON-RPC -> Decoupled MiniMCP Server & Client.
 
+This script demonstrates two progressive layers:
+  - Part A: How a Python `@decorator(arg)` factory uses a closure to register
+    functions in a dictionary at definition time while returning `fn` unchanged.
+  - Part B: A decoupled `MiniMCPServer` (tools/"hands") and `MiniMCPClient`
+    (agent/"brain") that communicate strictly via JSON-RPC 2.0 strings.
+
 Run this file:
     python module_07_graphs_mcp_and_hitl/lessons/lesson_20_mcp_tool_servers_and_jsonrpc/example_20.py
 """
 
+# `json` converts Python dicts/lists <-> JSON strings across the client/server boundary.
 import json
+# `@dataclass` auto-generates `__init__` and `__repr__` for data-holder classes.
 from dataclasses import dataclass
 from typing import Callable
 
 
 @dataclass
 class MCPToolDef:
+    """Metadata and callable stored for a single registered MCP tool."""
+
     name: str
     description: str
+    # `tuple[str, ...]` means a variable-length tuple of strings (0, 1, or more).
     required_args: tuple[str, ...]
     risk: str
+    # `Callable[..., str]` accepts any positional/keyword args (`...`) and returns `str`.
     fn: Callable[..., str]
 
 
@@ -23,10 +35,18 @@ class MiniMCPServer:
 
     def __init__(self, server_name: str) -> None:
         self.server_name = server_name
+        # Registry mapping tool name -> MCPToolDef metadata + callable.
         self._tools: dict[str, MCPToolDef] = {}
 
     def tool(self, name: str, required_args: tuple[str, ...] = (), risk: str = "low") -> Callable:
+        """Decorator factory: `@server.tool(...)` configures and returns `decorator(fn)`."""
+
+        # Level 2: `decorator` receives the target function `fn` right after `def ...:`.
+        # Because `decorator` is defined inside `tool`, it is a closure capturing
+        # `self`, `name`, `required_args`, and `risk`.
         def decorator(fn: Callable[..., str]) -> Callable[..., str]:
+            # Read the function's docstring (`fn.__doc__`); fall back to a default label
+            # if no docstring was provided (`or ""` avoids calling `.strip()` on `None`).
             desc = (fn.__doc__ or "").strip() or f"Execute {name}"
             self._tools[name] = MCPToolDef(
                 name=name,
@@ -35,21 +55,24 @@ class MiniMCPServer:
                 risk=risk,
                 fn=fn,
             )
-            return fn  # Always return original function!
+            return fn  # Always return the original function so normal calls still work!
 
         return decorator
 
     def handle_json(self, raw_request: str) -> str:
+        """Parse one JSON-RPC 2.0 request string and return a JSON-RPC 2.0 response string."""
         req = json.loads(raw_request)
         req_id = req.get("id")
         method = req.get("method")
         params = req.get("params", {})
 
+        # 1. Discovery endpoint: return JSON-safe metadata only (never include `t.fn`).
         if method == "tools/list":
             listed = [
                 {
                     "name": t.name,
                     "description": t.description,
+                    # Convert tuple -> list so schema output is clean JSON array syntax.
                     "required_args": list(t.required_args),
                     "risk": t.risk,
                 }
@@ -57,14 +80,17 @@ class MiniMCPServer:
             ]
             return json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"tools": listed}})
 
+        # 2. Execution endpoint: validate tool name and required args, then unpack `**args`.
         if method == "tools/call":
             tool_name = str(params.get("name", ""))
             args = params.get("arguments", {})
             spec = self._tools.get(tool_name)
             if spec is None:
+                # JSON-RPC 2.0 standard code -32602 = Invalid params.
                 return json.dumps(
                     {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": f"Unknown tool '{tool_name}'"}}
                 )
+            # List comprehension checks which required keys are absent from `args`.
             missing = [arg for arg in spec.required_args if arg not in args]
             if missing:
                 return json.dumps(
@@ -74,9 +100,11 @@ class MiniMCPServer:
                         "error": {"code": -32602, "message": f"Missing required args: {missing}"},
                     }
                 )
+            # `**args` unpacks `{"service": "checkout"}` into `spec.fn(service="checkout")`.
             output = spec.fn(**args)
             return json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"content": output}})
 
+        # 3. Any unrecognized RPC method returns JSON-RPC 2.0 standard code -32601 (Method not found).
         return json.dumps({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown method '{method}'"}})
 
 
@@ -87,17 +115,23 @@ class MiniMCPClient:
         self._server = server
         self._next_id = 0
 
+    # `dict[str, object] | None = None` is a Python 3.10+ union type: either a dict or None.
     def _send(self, method: str, params: dict[str, object] | None = None) -> dict[str, object]:
+        """Wrap `method` and `params` in a JSON-RPC 2.0 envelope and send as raw JSON."""
         self._next_id += 1
+        # `params or {}` substitutes an empty dict when `params` is `None`.
         req = json.dumps({"jsonrpc": "2.0", "id": self._next_id, "method": method, "params": params or {}})
         raw_resp = self._server.handle_json(req)
         return dict(json.loads(raw_resp))
 
     def list_tools(self) -> list[dict[str, object]]:
+        """Discover available tool schemas via `tools/list`."""
         resp = self._send("tools/list")
+        # `# type: ignore[index]` tells static type checkers we know `resp["result"]` is a dict.
         return list(resp["result"]["tools"])  # type: ignore[index]
 
     def call_tool(self, name: str, arguments: dict[str, object]) -> dict[str, object]:
+        """Invoke a remote tool by name via `tools/call`."""
         return self._send("tools/call", {"name": name, "arguments": arguments})
 
 
@@ -109,11 +143,13 @@ def main() -> None:
     commands: dict[str, Callable[[str], str]] = {}
 
     def command(cmd_name: str):
+        # Inner function `wrap` closes over `cmd_name` and `commands`.
         def wrap(fn):
             commands[cmd_name] = fn
             return fn
         return wrap
 
+    # `@command("hello")` is equivalent to: `say_hello = command("hello")(say_hello)`.
     @command("hello")
     def say_hello(user: str) -> str:
         return f"Hi, {user}!"

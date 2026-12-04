@@ -1,12 +1,13 @@
 """Lesson 06 Exercise: Parse Tool Payloads & Prune Messages with Comprehensions.
 
 Goal:
-Practice parsing JSON strings safely with `try / except json.JSONDecodeError`
-and extracting filtered fields cleanly using a list comprehension.
+Practice parsing untrusted JSON strings safely using `try / except json.JSONDecodeError`
++ `isinstance(data, dict)`, and filtering/cleaning messages with a list comprehension.
 
 How to solve:
-1. Complete `extract_tool_names` and `summarize_user_turns`.
-2. Run this file to verify:
+1. Replace `raise NotImplementedError(...)` inside `extract_tool_names` and
+   `summarize_user_turns` with your implementation.
+2. Run this file to verify against the built-in `assert` self-checks:
        python module_02_data_structures_and_tool_memory/lessons/lesson_06_comprehensions_json_and_context_windows/exercise_06.py
 """
 
@@ -14,15 +15,21 @@ import json
 
 
 def extract_tool_names(raw_json_calls: list[str]) -> list[str]:
-    """Parse a list of JSON strings like '{"tool": "search", "args": {}}' and return tool names.
+    """Parse JSON strings like '{"tool": "search", "args": {}}' and return tool names.
+
+    Worked Example:
+    - `'{"tool": "lookup_order", "args": {"id": 1}}'` -> keeps `"lookup_order"`
+    - `"not-valid-json"` -> raises `json.JSONDecodeError` -> skipped!
+    - `'{"args": {"id": 2}}'` -> valid JSON dict, but no `"tool"` key -> skipped!
 
     Step-by-step hints:
     1. Create `names: list[str] = []`.
-    2. Loop over each `raw` string in `raw_json_calls`:
+    2. Loop `for raw in raw_json_calls:`:
        - Inside `try:`, call `data = json.loads(raw)`.
        - Add `except json.JSONDecodeError: continue` to skip broken JSON safely.
-       - Check `if isinstance(data, dict) and "tool" in data:` and append `str(data["tool"])`.
-    3. Return `names`.
+       - Check `if isinstance(data, dict) and "tool" in data:` and `names.append(str(data["tool"]))`.
+         (Checking `isinstance(data, dict)` prevents errors if JSON parses into a list or int!)
+    3. `return names`.
     """
     # TODO: Implement extract_tool_names
     raise NotImplementedError("Implement extract_tool_names()")
@@ -30,6 +37,10 @@ def extract_tool_names(raw_json_calls: list[str]) -> list[str]:
 
 def summarize_user_turns(messages: list[dict[str, str]]) -> list[str]:
     """Use a list comprehension to return stripped content of all messages where role == 'user'.
+
+    Worked Example:
+    - Input: `[{"role": "system", "content": "Be helpful"}, {"role": "user", "content": "  Hi agent  "}]`
+    - Output: `["Hi agent"]`
 
     Hint: `[m["content"].strip() for m in messages if m.get("role") == "user"]`
     """

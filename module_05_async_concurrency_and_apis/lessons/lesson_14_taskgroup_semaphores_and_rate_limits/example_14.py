@@ -1,5 +1,12 @@
 """Lesson 14 Example: TaskGroup, Semaphores & Timeouts -> Rate-Limited Agent Tools.
 
+What this script demonstrates:
+- Part A: `asyncio.Semaphore(2)` capping concurrent workers, `nonlocal` state tracking,
+  and `asyncio.TaskGroup` structured concurrency.
+- Part B: Rate-limited + timeout-isolated agent tool fan-out combining a shared
+  `Semaphore`, per-call `asyncio.timeout()`, local `TimeoutError` handling, and
+  typed `list[asyncio.Task[str]]` results.
+
 Run this file:
     python module_05_async_concurrency_and_apis/lessons/lesson_14_taskgroup_semaphores_and_rate_limits/example_14.py
 """
@@ -14,25 +21,34 @@ async def fetch_source(
     timeout_s: float,
 ) -> str:
     """Fetch a data source under a shared concurrency cap and per-call timeout."""
+    # `async with sem:` acquires 1 permit on entry (pausing if 0 permits remain)
+    # and ALWAYS releases the permit on exit—even if a timeout or error occurs.
     async with sem:
         try:
+            # `asyncio.timeout(timeout_s)` cancels the inner block and raises `TimeoutError`
+            # if execution exceeds `timeout_s` seconds.
             async with asyncio.timeout(timeout_s):
                 await asyncio.sleep(simulated_delay)
                 return f"{source_name}: OK ({simulated_delay:.2f}s)"
         except TimeoutError:
+            # Catching `TimeoutError` HERE (inside each worker) isolates the failure so
+            # sibling tasks inside the TaskGroup keep running instead of being cancelled.
             return f"{source_name}: TIMEOUT (> {timeout_s:.2f}s)"
 
 
 async def main() -> None:
+    """Run Part A (semaphore cap demo) and Part B (rate-limited agent batch)."""
     # ------------------------------------------------------------------
     # PART A: Simple Semaphore Concurrency Cap Demo
     # ------------------------------------------------------------------
     print("=== PART A: SIMPLE SEMAPHORE CAP (MAX 2 AT ONCE) ===")
-    sem_a = asyncio.Semaphore(2)
+    sem_a = asyncio.Semaphore(2)  # Only 2 workers may enter `async with sem_a:` together
     active = 0
     peak_active = 0
 
     async def worker(idx: int) -> None:
+        # `nonlocal` lets this nested function rebind `active` and `peak_active`
+        # from `main()`'s scope instead of creating shadow local variables.
         nonlocal active, peak_active
         async with sem_a:
             active += 1
@@ -41,6 +57,8 @@ async def main() -> None:
             active -= 1
             print(f"  Worker {idx} finished")
 
+    # `asyncio.TaskGroup()` (Python 3.11+) provides structured concurrency:
+    # exiting the `async with` block guarantees every created task has finished.
     async with asyncio.TaskGroup() as tg:
         for i in range(4):
             tg.create_task(worker(i))
@@ -50,7 +68,7 @@ async def main() -> None:
     # PART B: Rate-Limited & Timeout-Isolated Agent Tool Batch
     # ------------------------------------------------------------------
     print("=== PART B: RATE-LIMITED AGENT SOURCE QUERIES ===")
-    shared_sem = asyncio.Semaphore(2)  # Max 2 concurrent requests
+    shared_sem = asyncio.Semaphore(2)  # Shared across ALL 4 tasks -> max 2 concurrent requests
     sources = [
         ("kb_docs", 0.02),
         ("incident_db", 0.03),
@@ -58,11 +76,15 @@ async def main() -> None:
         ("metrics_api", 0.02),
     ]
 
+    # Store each `Task[str]` handle so we can read `.result()` in input order afterward
     tasks: list[asyncio.Task[str]] = []
     async with asyncio.TaskGroup() as tg:
-        for name, delay in sources:
-            tasks.append(tg.create_task(fetch_source(name, delay, shared_sem, timeout_s=0.06)))
+        for name, delay in sources:  # Tuple unpacking: ("kb_docs", 0.02) -> name, delay
+            tasks.append(
+                tg.create_task(fetch_source(name, delay, shared_sem, timeout_s=0.06))
+            )
 
+    # Safe to call `t.result()` here because TaskGroup guarantees all tasks are complete
     for t in tasks:
         print(" ", t.result())
 
