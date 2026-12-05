@@ -1,14 +1,24 @@
 """Lesson 05 Exercise: Tool Registry & Deduplicating Research Frontier.
 
-Goal:
-Practice converting a `list` to a `set`, computing set difference (`set_a - set_b`),
-and using a `set` (`visited_urls`) alongside a `list` (`new_urls`) to filter duplicates
-while preserving order.
+WHAT YOU ARE BUILDING:
+Two security and deduplication utilities used in agent runtimes:
+1. `find_unauthorized_tools(...)`: compares requested tools against allowed tools using
+   set difference (`set_a - set_b`).
+2. `filter_unvisited_urls(...)`: filters out duplicate/already-visited URLs in a research
+   frontier while preserving original discovery order and updating `visited_urls` in place.
 
-How to solve:
+WHY IT MATTERS:
+Agents need instant O(1) permission checks to block unauthorized tool calls, and
+order-preserving URL deduplication so web-research agents don't scrape the same page twice.
+
+HOW THE TESTS WORK:
+`run_checks()` uses `assert` statements to verify both the returned values AND that
+`visited_urls` was updated in place.
+
+HOW TO SOLVE:
 1. Replace `raise NotImplementedError(...)` inside `find_unauthorized_tools` and
    `filter_unvisited_urls` with your implementation.
-2. Run this file to verify against the built-in `assert` self-checks:
+2. Run this file until you see `All Lesson 05 checks passed!`:
        python module_02_data_structures_and_tool_memory/lessons/lesson_05_dicts_sets_and_tool_registries/exercise_05.py
 """
 

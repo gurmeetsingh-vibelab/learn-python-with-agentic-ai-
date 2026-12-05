@@ -14,15 +14,17 @@
 | **`json.dumps(obj)`** | **"Dump string"** — converts a Python `dict`/`list` back into a JSON `str` (supports `indent=2`, `sort_keys=True`). | `json.dumps({"a": 1})` -> `'{"a": 1}'` |
 | **`json.JSONDecodeError`** | The specific exception raised when `json.loads()` receives broken/invalid JSON text. | `json.loads("{bad")` -> `JSONDecodeError` |
 | **`try / except`** | Python's safety net: try running risky code inside `try:`, and handle any failure cleanly inside `except:` instead of crashing. | `try: x = json.loads(s) except json.JSONDecodeError: ...` |
+| **`continue`** | Loop keyword that immediately skips the rest of the current iteration and jumps to the next item. | `except json.JSONDecodeError: continue` |
 | **`isinstance(val, dict)`** | Runtime check returning `True` if `val` is a `dict` (important because `json.loads("123")` returns an `int`, not a `dict`!). | `isinstance({"a": 1}, dict)` -> `True` |
 | **`sorted(items, key=..., reverse=True)`** | Returns a **new** sorted list without changing `items`. `reverse=True` sorts largest-to-smallest. | `sorted([3, 1, 2], reverse=True)` -> `[3, 2, 1]` |
 | **`lambda`** | A tiny 1-line anonymous function without `def`, commonly passed to `sorted(..., key=...)`. | `lambda m: m["score"]` |
 | **`dict[str, object]`** | Type hint meaning a dictionary whose keys are strings and whose values can be mixed types (`str`, `float`, `bool`, etc.). | `{"id": "m1", "score": 0.95}` |
-| **Context-Window Budgeting** | Selecting the highest-value memories/messages that fit under an LLM's `max_tokens` ceiling. | Pack `m2` (13 tok) + `m3` (11 tok) <= 26 max |
+| **`# type: ignore[arg-type]`** | A comment (ignored by Python at runtime) telling strict static type checkers like `mypy` to allow a deliberate type cast. | `float(m["score"])  # type: ignore[arg-type]` |
+| **Context-Window Budgeting** | Selecting the highest-value memories/messages that fit under an LLM's `max_tokens` ceiling. | Pack `m2` (12 tok) + `m3` (11 tok) <= 26 max |
 
 ---
 
-## Part 1: Core Python — Every Concept & Syntax Used in Lesson 06
+## Part 1: Core Python — Comprehensions, JSON, Sorting & `try / except`
 
 ### 1.1 List Comprehensions (Step-by-Step Comparison with `for` Loops)
 Suppose you want a list of doubled numbers for every number `> 2` in `nums = [1, 2, 3, 4]`.
@@ -41,7 +43,7 @@ for n in nums:
 doubled_large = [n * 2 for n in nums if n > 2]
 ```
 Read it in **execution order**:
-1. `for n in nums` -> takes each item (`1, 2, 3, 4`)
+1. `for n in nums` -> visits each item (`1, 2, 3, 4`)
 2. `if n > 2` -> keeps only items passing the filter (`3, 4`)
 3. `n * 2` -> transforms each kept item (`6, 8`) and collects them into a new `list`!
 
@@ -52,11 +54,11 @@ packed_ids = [m["id"] for m in packed]   # Extracts every "id" field into a list
 *(Bonus: Python also supports `{k: v for ...}` dict comprehensions and `{x for ...}` set comprehensions!)*
 
 ### 1.2 Inline Conditional (`value_if_true if condition else value_if_false`)
-Look at line 12 of `example_06.py`:
+In `example_06.py`, you will see:
 ```python
 return max(1, len(text) // 4) if text.strip() else 0
 ```
-That 1-line expression works exactly like this 4-line `if / else`:
+That 1-line expression works identically to this 4-line `if / else`:
 ```python
 if text.strip():
     return max(1, len(text) // 4)
@@ -88,13 +90,13 @@ canonical = json.dumps(tool_call, sort_keys=True)   # Keys sorted A-Z for reliab
 
 ### 1.4 Guarding Broken JSON with `try / except json.JSONDecodeError` + `isinstance`
 *(We cover exceptions in full detail in Lesson 08—here is the simple pattern used in `exercise_06.py`!)*
-If an LLM outputs broken text like `"not-valid-json"`, `json.loads(...)` crashes with `json.JSONDecodeError`. Wrapping it in `try / except` lets your loop skip bad items safely:
+If an LLM outputs broken text like `"not-valid-json"`, `json.loads(...)` crashes with `json.JSONDecodeError`. Wrapping it in `try / except` lets your loop skip bad items safely using `continue`:
 ```python
 for raw in raw_json_calls:
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
-        continue   # Skip broken JSON and move to the next string!
+        continue   # Skip broken JSON and jump to the next string!
 
     # Always check `isinstance(data, dict)` because json.loads("123") gives an int, not a dict!
     if isinstance(data, dict) and "tool" in data:
@@ -110,74 +112,85 @@ You teach `sorted()` how to compare two dicts using **`key=lambda ...`**:
 - Unlike `.sort()` (which mutates the list in place and returns `None`), `sorted(...)` returns a **brand-new sorted list**!
 
 ### 1.6 Decoding `dict[str, object]` & `# type: ignore[arg-type]`
-Look at lines 16 and 21 of `example_06.py`:
+In `example_06.py`:
 - `memories: list[dict[str, object]]`: Because each memory dict mixes `"id"` (`str`), `"score"` (`float`), and `"text"` (`str`), `object` is Python's base type covering *any* value type.
 - `float(m["score"])` and `str(item["text"])` convert those values explicitly before math/text operations.
 - `# type: ignore[arg-type]` is a normal Python comment (ignored at runtime) telling strict static type checkers (`mypy`) not to complain about passing `object` into `float(...)`.
 
 ---
 
-## Part 2: Agentic AI Concepts Explained Simply
+## Part 2: Agentic AI Concepts Explained Simply (With Examples & Output)
 
-### 2.1 Why Agents Speak JSON for Tool Calls
-When an LLM wants to run a tool, plain English like *"Hey maybe check docs for 429"* is hard for Python to parse reliably. So modern LLMs are trained to emit structured JSON payloads:
-```json
-{"tool": "search_docs", "args": {"query": "rate limit 429", "limit": 3}}
+### 2.1 Why Agents Speak JSON & Budget Their Context Window
+When an LLM wants to run a tool, plain English like *"Hey maybe check docs for 429"* is hard for Python to parse reliably. So modern LLMs emit structured JSON payloads (`{"tool": "search_docs", "args": {...}}`). Your Python runtime parses that JSON with `json.loads()`, checks `isinstance(data, dict)`, validates keys (`"tool"`), and catches `JSONDecodeError` so a single formatting slip never crashes the whole agent.
+
+Meanwhile, when a knowledge base returns 20 memories but your prompt only has room for **26 tokens**, **Context-Window Budgeting** ranks candidates by relevance score (`sorted(..., reverse=True)`) and greedily packs only what fits under `max_tokens`.
+
+### 2.2 Example 1: Safely Parsing Untrusted LLM JSON Tool Calls
+Watch how `try / except json.JSONDecodeError` and `isinstance(data, dict)` filter out malformed or incomplete payloads without crashing:
+
+```python
+import json
+
+raw_calls = [
+    '{"tool": "lookup_order", "args": {"id": 1}}',
+    "not-valid-json",
+    '{"args": {"id": 2}}',
+    '{"tool": "issue_refund", "args": {"id": 1}}',
+]
+
+valid_tools = []
+for raw in raw_calls:
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        continue
+    if isinstance(data, dict) and "tool" in data:
+        valid_tools.append(str(data["tool"]))
+
+print("Valid tools:", valid_tools)
 ```
-Your Python runtime parses that JSON with `json.loads()`, checks `isinstance(data, dict)`, validates keys (`"tool"`), and dispatches the tool—while catching `JSONDecodeError` so a single formatting slip never crashes the whole agent!
+**Output:**
+```text
+Valid tools: ['lookup_order', 'issue_refund']
+```
 
-### 2.2 Context-Window Budgeting (Greedy Relevance Packing)
-Suppose a knowledge base returns 20 memories, but your prompt only has room for **26 tokens** of memory.
-How should an agent pick which memories make the cut?
-1. **Score & Rank:** Sort candidate memories by relevance score **descending** (`sorted(..., reverse=True)`).
-2. **Greedy Pack:** Walk down the ranked list; if `used_tokens + item_cost <= max_tokens`, include it and add `item_cost` to `used_tokens`; otherwise skip it!
-This guarantees the highest-signal facts always enter the LLM's context window without ever blowing your token budget.
+### 2.3 Example 2: Greedy Context-Window Packing by Relevance Score
+Watch how sorting memories highest-score-first and checking `used_tokens + cost <= max_tokens` packs the highest-signal facts within budget:
+
+```python
+memories = [
+    {"id": "m1", "score": 0.42, "text": "Old Slack chatter about lunch."},
+    {"id": "m2", "score": 0.95, "text": "Runbook: HTTP 429 means enable exponential backoff."},
+    {"id": "m3", "score": 0.81, "text": "Gateway burst cap is 120 requests per minute."},
+]
+
+ranked = sorted(memories, key=lambda m: float(m["score"]), reverse=True)
+selected_ids = []
+used_tokens = 0
+max_tokens = 26
+
+for item in ranked:
+    cost = max(1, len(str(item["text"])) // 4)
+    if used_tokens + cost <= max_tokens:
+        selected_ids.append(item["id"])
+        used_tokens += cost
+
+print("Packed IDs:", selected_ids)
+print("Tokens used:", used_tokens)
+```
+**Output:**
+```text
+Packed IDs: ['m2', 'm3']
+Tokens used: 23
+```
 
 ---
 
-## Part 3: Line-by-Line Walkthrough of `example_06.py`
+## Practice: Run the Example & Exercise
 
-Open [example_06.py](example_06.py) and trace every step:
+All step-by-step code explanations, syntax notes, and worked examples are documented directly inside the Python files:
 
-1. **Helpers (Lines 10–30):**
-   - `estimate_tokens(text)` returns `0` for empty/whitespace strings, or `max(1, len(text) // 4)` otherwise.
-   - `select_memories_within_budget(memories, max_tokens)`:
-     - Sorts `memories` highest-score first -> `[m2 (0.95), m3 (0.81), m1 (0.42)]`.
-     - Loops through `ranked`:
-       - `m2` text (`51 chars // 4 = 12` tokens): `0 + 12 <= 26` -> **selected!** (`used_tokens = 12`).
-       - `m3` text (`47 chars // 4 = 11` tokens): `12 + 11 = 23 <= 26` -> **selected!** (`used_tokens = 23`).
-       - `m1` text (`29 chars // 4 = 7` tokens): `23 + 7 = 30 > 26` -> **skipped!**
-     - Returns `[m2, m3]`.
-
-2. **Part A (`Simple Comprehension & JSON Basics`, Lines 37–44):**
-   - Builds `doubled_large = [n * 2 for n in [1, 2, 3, 4] if n > 2]` -> `[6, 8]`.
-   - Parses `simple_json` with `json.loads()` and reads `"user"` and `"role"`.
-
-3. **Part B (`JSON Tool Calls & Context Budgeting`, Lines 49–63):**
-   - Parses `raw_model_response` and prints `search_docs -> {'query': 'rate limit 429', 'limit': 3}`.
-   - Calls `select_memories_within_budget(candidate_memories, max_tokens=26)`.
-   - Uses `[m["id"] for m in packed]` to extract `['m2', 'm3']` and prints indented JSON with `json.dumps(packed, indent=2)`.
-
----
-
-## Part 4: Step-by-Step Guide for `exercise_06.py`
-
-Open [exercise_06.py](exercise_06.py) and complete both tasks:
-
-### Task 1: `extract_tool_names(raw_json_calls: list[str]) -> list[str]`
-Trace the test input in `run_checks()`:
-1. `'{"tool": "lookup_order", "args": {"id": 1}}'` -> valid JSON dict with `"tool"` -> append `"lookup_order"`.
-2. `"not-valid-json"` -> raises `json.JSONDecodeError` -> caught by `except json.JSONDecodeError: continue` -> skipped!
-3. `'{"args": {"id": 2}}'` -> valid JSON dict, **no `"tool"` key** -> skipped!
-4. `'{"tool": "issue_refund", "args": {"id": 1}}'` -> valid JSON dict with `"tool"` -> append `"issue_refund"`.
-Result: `["lookup_order", "issue_refund"]`.
-
-### Task 2: `summarize_user_turns(messages: list[dict[str, str]]) -> list[str]`
-- Write one list comprehension filtering `m.get("role") == "user"` and cleaning whitespace with `.strip()`:
-  `return [m["content"].strip() for m in messages if m.get("role") == "user"]`
-- Notice `msgs` has `"  Hi agent  "` and `"Check ticket #9\n"` -> cleaned to `["Hi agent", "Check ticket #9"]`!
-
-Run both files:
 ```bash
 python module_02_data_structures_and_tool_memory/lessons/lesson_06_comprehensions_json_and_context_windows/example_06.py
 python module_02_data_structures_and_tool_memory/lessons/lesson_06_comprehensions_json_and_context_windows/exercise_06.py

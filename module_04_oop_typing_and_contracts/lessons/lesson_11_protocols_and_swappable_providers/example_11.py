@@ -1,12 +1,23 @@
 """Lesson 11 Example: typing.Protocol -> Swappable LLM Providers.
 
-What this script demonstrates:
-- Part A: Defining a minimal `Notifier(Protocol)` interface and injecting two
-          unrelated concrete classes (`EmailNotifier`, `SmsNotifier`) into the
-          same `send_alert(notifier, text)` function without inheritance.
-- Part B: Defining an `LLMProvider(Protocol)` contract and swapping a
-          `ScriptedMockLLM` (for deterministic tests) with a `RuleBasedLLM`
-          (for offline demos) without changing `ask_agent(...)`.
+WHAT WE ARE BUILDING:
+1. Part A defines a minimal `Notifier(Protocol)` interface and injects two unrelated
+   concrete classes (`EmailNotifier`, `SmsNotifier`) into `send_alert(notifier, text)`
+   with zero inheritance.
+2. Part B defines an `LLMProvider(Protocol)` contract and swaps a `ScriptedMockLLM`
+   (for deterministic unit tests) with a `RuleBasedLLM` (for offline demos) without
+   changing a single line of `ask_agent(...)`.
+
+WHY IT MATTERS:
+Hardcoding `OpenAIClient()` inside an agent function locks you into one vendor and
+makes unit tests slow and expensive. `Protocol` + dependency injection lets you swap
+real APIs, local models, and $0 offline test doubles seamlessly.
+
+HOW IT WORKS:
+- `Protocol` uses structural typing: any class with matching method names and types
+  satisfies the contract without subclassing.
+- `...` (`Ellipsis`) marks a signature-only method stub inside a `Protocol`.
+- `list(responses)` creates a defensive copy so `.pop(0)` never mutates the caller's list.
 
 Run this file:
     python module_04_oop_typing_and_contracts/lessons/lesson_11_protocols_and_swappable_providers/example_11.py
@@ -64,6 +75,7 @@ class ScriptedMockLLM:
 
     def generate(self, prompt: str) -> str:
         """Return the next scripted reply, or a safe fallback once exhausted."""
+        # Empty guard: `if not self._responses:` prevents `IndexError` on `.pop(0)`.
         if not self._responses:
             return '{"action": "final_answer", "text": "No scripted responses left."}'
         return self._responses.pop(0)

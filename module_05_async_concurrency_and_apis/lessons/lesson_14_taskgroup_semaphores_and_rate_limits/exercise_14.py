@@ -1,8 +1,20 @@
 """Lesson 14 Exercise: Rate-Limited & Timeout-Protected Tool Runner.
 
-Goal:
-Practice combining `asyncio.Semaphore`, `asyncio.timeout`, and `asyncio.TaskGroup`
-so parallel tool calls stay within API rate limits and isolate slow timeouts.
+WHAT WE ARE BUILDING:
+1. `fetch_with_timeout(name, delay, timeout_s)`: A single tool-call wrapper that enforces
+   a per-call wall-clock deadline and degrades gracefully to `"{name}:timeout"`.
+2. `run_rate_limited_batch(jobs, max_concurrency, timeout_s)`: A structured batch runner
+   using `asyncio.TaskGroup` and one shared `asyncio.Semaphore(max_concurrency)`.
+
+WHY IT MATTERS:
+- Production AI agents must stay within downstream API concurrency limits while ensuring
+  one slow MCP server or external API never crashes or stalls healthy sibling tools.
+
+HOW IT WORKS:
+- `try: async with asyncio.timeout(timeout_s): ... except TimeoutError:` isolates
+  timeouts inside each worker so `TaskGroup` never cancels sibling tasks.
+- One shared `sem = asyncio.Semaphore(max_concurrency)` caps active in-flight workers.
+- `tasks: list[asyncio.Task[str]]` preserves exact input order for `[t.result() for t in tasks]`.
 
 How to solve:
 1. Replace `raise NotImplementedError(...)` inside each function with your implementation

@@ -2,7 +2,7 @@
 
 In Lesson 20, you attached `risk="low"` and `risk="high"` metadata to MCP tools. Why does that matter? Because in real organizations, an autonomous agent can freely read logs or query metrics (`risk="low"`), **but it must never restart a production service, issue a $250 refund, or drop a cache (`risk="high"`) without explicit human approval.**
 
-In this lesson, you will learn how to pause an agent mid-workflow, persist a durable **HITL snapshot** to SQLite, resume cleanly hours later when a human approves or rejects, and block duplicate approval clicks with an **idempotency guard**.
+In this lesson, you will learn how to pause an agent mid-workflow, persist a durable **HITL snapshot** to SQLite, resume cleanly hours later (even in a brand-new server process!) when a human approves or rejects, and block duplicate approval clicks with an **idempotency guard**.
 
 ---
 
@@ -24,6 +24,7 @@ In this lesson, you will learn how to pause an agent mid-workflow, persist a dur
 | `tempfile.TemporaryDirectory()` | A context manager that creates an isolated temporary folder on disk and automatically deletes it when the `with` block exits. | `with tempfile.TemporaryDirectory() as tmp:` |
 | `pathlib.Path` (`/` Operator) | Cross-platform object representing filesystem paths; `/` joins directory and filename segments cleanly on Windows, macOS, and Linux. | `Path(tmp) / "hitl.db"` |
 | `dict(args)` Defensive Copy | Creates a shallow copy of an incoming dictionary so later mutations by the caller cannot silently alter the stored record. | `"args": dict(args)` |
+| Ternary Expression (`a if cond else b`) | A compact one-line conditional expression that picks `a` when `cond` is truthy or `b` otherwise. | `record["status"] = "APPROVED" if approved else "REJECTED"` |
 | `interrupt_before` | LangGraph's built-in HITL hook that pauses execution right before a high-risk node and saves state to a checkpointer. | Equivalent to `HITLWorkflow.start(...)` pausing before execution |
 
 ---
@@ -31,7 +32,7 @@ In this lesson, you will learn how to pause an agent mid-workflow, persist a dur
 ## Part 1: Core Python — Every Concept & Syntax Used in Lesson 21
 
 ### 1.1 Why Synchronous `input()` Fails in Real Agent Systems
-In a toy terminal script, asking a human looks like:
+In a toy terminal script, asking a human for confirmation looks like:
 ```python
 choice = input("Restart checkout-api? (y/n): ")
 ```
@@ -42,20 +43,23 @@ In production web backends, Slack bots, or background workers, `input()` breaks 
 Instead, we store a **snapshot** in a database (`SQLite`), return immediately, and let a separate `resume()` call pick up later.
 
 ### 1.2 SQLite Connections, `with self._conn:` Transactions, and `.close()`
-Python ships with `sqlite3` in the standard library. Notice the critical distinction between **transactions** and **connection lifetime**:
+Python ships with `sqlite3` in the standard library—no external database server required. Notice the critical distinction between **transactions** and **connection lifetime**:
 
 ```python
 self._conn = sqlite3.connect(db_path)
 
 with self._conn:
-    self._conn.execute("UPDATE hitl_threads SET status = ? WHERE thread_id = ?", ("COMPLETED", "inc-101"))
+    self._conn.execute(
+        "UPDATE hitl_threads SET status = ? WHERE thread_id = ?",
+        ("COMPLETED", "inc-101"),
+    )
 
 # Still open! You can run more queries, then close explicitly when done:
 self._conn.close()
 ```
 
-- **`with self._conn:`** manages a **transaction**, NOT the connection itself. If the indented block succeeds, SQLite runs `COMMIT`; if an exception occurs, SQLite runs `ROLLBACK`.
-- **`self._conn.close()`** actually closes the database file handle (important on Windows so temporary directories can clean up cleanly without a file-lock error!).
+- **`with self._conn:`** manages a **transaction**, NOT the connection itself. If the indented block succeeds, SQLite runs `COMMIT`; if an exception occurs, SQLite runs `ROLLBACK` so partial writes never corrupt your database.
+- **`self._conn.close()`** actually closes the database file handle. On Windows especially, closing the connection before exiting `TemporaryDirectory()` is essential so the OS releases the file lock and can delete the temp folder cleanly.
 
 ### 1.3 Parameterized Queries (`?`) and the 1-Item Tuple Trap `(thread_id,)`
 Never build SQL strings with f-strings like `f"... WHERE thread_id = '{thread_id}'"`. Always pass `?` placeholders and a tuple of parameters as the second argument to `.execute(...)`:
@@ -69,13 +73,13 @@ row = self._conn.execute(
 
 Look closely at **`(thread_id,)`**:
 - In Python, `("inc-101")` without a comma is just a grouped string (`str`), NOT a tuple!
-- Adding the trailing comma `(thread_id,)` creates a **1-element tuple** (`tuple[str]`), which `sqlite3` requires.
+- Adding the trailing comma `(thread_id,)` creates a **1-element tuple** (`tuple[str]`), which `sqlite3` requires for parameter binding.
 - **`.fetchone()`** returns either `None` (no row matched) or a tuple of column values matching the `SELECT` list, which we unpack explicitly:
   `status, pending_json = str(row[0]), str(row[1])`.
 
 ### 1.4 Storing Structured Dicts in SQLite via `json.dumps` & `json.loads`
 SQLite columns store scalar types (`TEXT`, `INTEGER`, `REAL`, `BLOB`), not Python `dict` objects. To persist `pending = {"tool": "restart_service", "args": {"service": "checkout-api"}, "diagnosis": ...}` inside a `TEXT` column:
-1. On `start()`: `json.dumps(pending)` turns the dict into a JSON string before `INSERT OR REPLACE`.
+1. On `start()`: `json.dumps(pending)` turns the nested dict into a JSON string before `INSERT OR REPLACE`.
 2. On `resume()`: `json.loads(pending_json)` reconstructs the exact Python dict so `pending["args"]["service"]` works immediately.
 
 ### 1.5 `KeyError` vs. `RuntimeError` and Idempotency Guards
@@ -90,8 +94,8 @@ if status != "PAUSED_FOR_APPROVAL":
     raise RuntimeError(f"Idempotency guard: thread '{thread_id}' already resolved ({status})")
 ```
 
-- **`KeyError`**: The requested `thread_id` was never created (bad identifier / lookup miss).
-- **`RuntimeError`**: The `thread_id` exists, *and* we intentionally refuse to run it because its current state is already `"COMPLETED"` or `"REJECTED"`. That one `if` check is an **idempotency guard**—it makes duplicate clicks or retried webhooks safe.
+- **`KeyError`**: The requested `thread_id` was never created (a lookup miss—bad identifier).
+- **`RuntimeError`**: The `thread_id` *does* exist, and we intentionally refuse to run it because its current state is already `"COMPLETED"` or `"REJECTED"`. That one `if` check is an **idempotency guard**—it makes double-clicks in a Slack UI or retried HTTP webhooks completely safe.
 
 ### 1.6 `tempfile.TemporaryDirectory()`, `pathlib.Path`, and `try / except`
 In `main()`, `example_21.py` creates a throwaway SQLite file cleanly across any operating system:
@@ -109,12 +113,12 @@ with tempfile.TemporaryDirectory() as tmp:
 ```
 
 - **`Path(tmp) / "hitl.db"`**: `pathlib.Path` overloads the `/` operator to join path segments safely without worrying about `\` vs `/` on Windows vs Linux.
-- **`with tempfile.TemporaryDirectory() as tmp:`**: Guarantees the temporary folder is deleted once the block ends (closing `wf.close()` first ensures the SQLite file lock is released before cleanup!).
+- **`with tempfile.TemporaryDirectory() as tmp:`**: Guarantees the temporary folder is deleted once the block ends.
 - **`except RuntimeError as err:`**: Catches the expected idempotency error, binds the exception object to `err`, and prints it cleanly instead of crashing the demo.
 
-### 1.7 Conditional Expression (Ternary) & Defensive Copy (`dict(args)`)
+### 1.7 Ternary Conditional Expression & Defensive Copy (`dict(args)`)
 In `exercise_21.py`, two compact idioms appear:
-- **Conditional expression:** `record["status"] = "APPROVED" if approved else "REJECTED"` picks one of two strings inline based on the boolean `approved`.
+- **Ternary conditional expression:** `record["status"] = "APPROVED" if approved else "REJECTED"` picks one of two strings inline based on the boolean `approved`.
 - **Defensive copy:** `"args": dict(args)` stores a fresh shallow copy of `args` rather than aliasing the caller's dictionary reference.
 
 ---
@@ -144,52 +148,60 @@ Enterprise AI deployments balance speed with safety by classifying tools into ri
 2. **Auditability (`reviewer`):** Recording who approved or rejected (`"oncall-alice"`, `"oncall-bob"`) answers the compliance question: *"Who authorized this production change?"*
 3. **Production mapping to LangGraph:** In LangGraph, passing `interrupt_before=["execute_tool"]` alongside a SQLite checkpointer works the same way—the graph pauses right before the sensitive node, persists state under a `thread_id`, and resumes when invoked again with the same `thread_id`.
 
+### 2.3 Runnable Examples in Action
+
+**Example 1: Cross-Process Durable Pause & Resume (`wf1` Closes, `wf2` Resumes)**
+```python
+import tempfile
+from pathlib import Path
+from example_21 import HITLWorkflow
+
+with tempfile.TemporaryDirectory() as tmp:
+    db_path = Path(tmp) / "hitl.db"
+
+    # Process 1: Agent diagnoses and pauses before high-risk restart
+    wf1 = HITLWorkflow(db_path)
+    paused = wf1.start("inc-205", "payments-api")
+    print("Process 1 paused:", paused["status"], "| tool:", paused["pending_action"]["tool"])
+    wf1.close()
+
+    # Process 2: Hours later, a separate worker resumes from SQLite
+    wf2 = HITLWorkflow(db_path)
+    resumed = wf2.resume("inc-205", approved=True, reviewer="sre-maya")
+    print("Process 2 resumed:", resumed)
+    wf2.close()
+```
+Output:
+```text
+Process 1 paused: PAUSED_FOR_APPROVAL | tool: restart_service
+Process 2 resumed: {'thread_id': 'inc-205', 'status': 'COMPLETED', 'result': 'Approved by sre-maya -> Executed restart_service(payments-api).'}
+```
+
+**Example 2: Idempotency Guard (`RuntimeError`) vs. Unknown Thread (`KeyError`)**
+```python
+    # Continuing inside `with tempfile.TemporaryDirectory() as tmp:` with `wf2` still open:
+    try:
+        wf2.resume("inc-205", approved=True, reviewer="sre-maya")
+    except RuntimeError as err:
+        print("Duplicate blocked:", err)
+
+    try:
+        wf2.resume("missing-id", approved=True, reviewer="sre-maya")
+    except KeyError as err:
+        print("Missing ID error :", err)
+```
+Output:
+```text
+Duplicate blocked: Idempotency guard: thread 'inc-205' already resolved (COMPLETED)
+Missing ID error : "Unknown thread 'missing-id'"
+```
+
 ---
 
-## Part 3: Line-by-Line Walkthrough of `example_21.py`
+## Practice: Run the Example & Exercise
 
-1. **Lines 14–20 (Imports):** Imports `json`, `sqlite3`, `tempfile`, and `Path`.
-2. **Lines 23–41 (`HITLWorkflow.__init__`):** Connects to SQLite at `db_path` and uses `with self._conn:` to execute `CREATE TABLE IF NOT EXISTS hitl_threads` with `thread_id` as `TEXT PRIMARY KEY`, plus `status`, `pending_action_json`, and `result_text`.
-3. **Lines 43–56 (`HITLWorkflow.start`):**
-   - **Lines 46–48:** Runs the simulated low-risk diagnosis step and packages `pending` (`tool`, `args`, `diagnosis`).
-   - **Lines 49–55:** Persists `(thread_id, "PAUSED_FOR_APPROVAL", json.dumps(pending), "")` using `INSERT OR REPLACE` and `?` placeholders.
-   - **Line 56:** Returns immediately with status `"PAUSED_FOR_APPROVAL"`—no blocking `input()`!
-4. **Lines 58–92 (`HITLWorkflow.resume`):**
-   - **Lines 62–68:** Queries `status, pending_action_json` for `(thread_id,)` via `.fetchone()`; raises `KeyError` if `row is None`.
-   - **Lines 71–75:** Unpacks `status, pending_json` and enforces the idempotency guard (`if status != "PAUSED_FOR_APPROVAL": raise RuntimeError(...)`).
-   - **Lines 78–85:** Parses `pending = json.loads(pending_json)`. If `not approved`, sets `new_status = "REJECTED"`; otherwise extracts `pending["args"]["service"]`, runs the approved action message, and sets `new_status = "COMPLETED"`.
-   - **Lines 87–92:** Updates `status` and `result_text` in SQLite inside `with self._conn:` and returns the resolved summary dict.
-5. **Lines 94–96 (`HITLWorkflow.close`):** Explicitly closes `self._conn`.
-6. **Lines 99–133 (`main`):**
-   - **Part A (Lines 103–105):** Prints a minimal in-memory snapshot dict showing `step`, `completed`, and `next_action`.
-   - **Part B (Lines 110–133):** Opens a `TemporaryDirectory`, creates `Path(tmp) / "hitl.db"`, starts and approves `"inc-101"` (`oncall-alice`), demonstrates the idempotency guard catching a duplicate `resume("inc-101", ...)` call, starts and rejects `"inc-102"` (`oncall-bob`), and closes the DB connection cleanly.
+Run the worked example first to see SQLite pause/resume, rejection, and duplicate-click protection in action, then complete `HITLGate` in the exercise file until all 4 checks pass:
 
----
-
-## Part 4: Step-by-Step Guide for `exercise_21.py`
-
-In [exercise_21.py](exercise_21.py), complete `HITLGate` so all 4 checks in `run_checks()` pass without modifying the test assertions.
-
-1. **`create_request(self, request_id: str, tool_name: str, args: dict[str, object]) -> dict[str, object]`:**
-   - Build the record dictionary:
-     `record: dict[str, object] = {"request_id": request_id, "status": "PENDING", "tool": tool_name, "args": dict(args)}`
-   - Store it: `self._requests[request_id] = record`.
-   - Return `record`.
-2. **`resolve(self, request_id: str, approved: bool, reviewer: str) -> dict[str, object]`:**
-   - Check existence first: `if request_id not in self._requests: raise KeyError(request_id)`.
-   - Fetch the stored dict: `record = self._requests[request_id]`.
-   - Enforce idempotency: `if record["status"] != "PENDING": raise RuntimeError("Already resolved")`.
-   - Update status and reviewer attribution:
-     `record["status"] = "APPROVED" if approved else "REJECTED"`
-     `record["reviewer"] = reviewer`
-   - Return `record`.
-3. **What `run_checks()` verifies:**
-   - Check 1 creates `"req-1"` for `"issue_refund"` and asserts `req["status"] == "PENDING"`.
-   - Check 2 resolves `"req-1"` with `approved=True, reviewer="lead-eng"` and asserts `"APPROVED"` and `"lead-eng"`.
-   - Check 3 calls `gate.resolve("req-1", ...)` a second time and asserts `RuntimeError` is raised by the idempotency guard.
-   - Check 4 creates `"req-2"` and resolves with `approved=False, reviewer="sec-ops"`, asserting `"REJECTED"`.
-
-Run both files to verify:
 ```bash
 python module_07_graphs_mcp_and_hitl/lessons/lesson_21_human_in_the_loop_interrupts_and_resume/example_21.py
 python module_07_graphs_mcp_and_hitl/lessons/lesson_21_human_in_the_loop_interrupts_and_resume/exercise_21.py

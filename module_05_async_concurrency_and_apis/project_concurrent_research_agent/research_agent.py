@@ -1,4 +1,27 @@
-"""Module 05 Project: Concurrent Deep-Research Agent with Rate Limiting & Streaming."""
+"""Module 05 Project: Concurrent Deep-Research Agent with Rate Limiting & Streaming.
+
+WHAT WE ARE BUILDING:
+- `query_source_isolated`: A fault-isolated worker that acquires a shared
+  `asyncio.Semaphore` permit, enforces `asyncio.timeout(timeout_s)`, and turns
+  timeouts or errors into structured status dicts instead of crashing siblings.
+- `stream_deep_research`: An `async def ... yield` generator combining `TaskGroup`
+  and `asyncio.Queue` to stream `plan`, `source_result`, and `done` events live.
+- `run_research_brief`: An `async for` consumer that deduplicates `ok` findings and
+  reports `failed_sources` in a single summary dictionary.
+
+WHY IT MATTERS:
+- Real research agents fan out across many external APIs/mirrors at once. Without a
+  semaphore you hit `429` rate limits; without per-worker `try / except`, one hung
+  mirror cancels every healthy source in the `TaskGroup`; without streaming, the UI
+  freezes until the slowest source finishes.
+
+HOW IT WORKS:
+1. `stream_deep_research` yields `"plan"`, creates one `Semaphore(max_concurrency)`
+   and an `asyncio.Queue`, and spawns one `TaskGroup` worker per `ResearchSource`.
+2. Each worker puts its result dict into `queue` immediately upon completion.
+3. The main loop pulls `len(sources)` items from `queue.get()` and yields each
+   `{"event": "source_result", **result}` event as soon as it arrives.
+"""
 
 import asyncio
 from dataclasses import dataclass
@@ -29,12 +52,16 @@ async def query_source_isolated(
     fetcher: SourceFetcher,
 ) -> dict[str, str]:
     """Query one source under a shared semaphore and timeout without failing siblings."""
+    # `async with sem:` caps simultaneous active requests at `max_concurrency`.
+    # Placing `asyncio.timeout` INSIDE `sem` ensures the timeout measures actual
+    # fetch time rather than time spent waiting in the semaphore queue.
     async with sem:
         try:
             async with asyncio.timeout(timeout_s):
                 content = await fetcher(source, topic)
                 return {"source": source.name, "status": "ok", "content": content}
         except TimeoutError:
+            # Isolate timeout locally so `TaskGroup` does NOT cancel healthy siblings.
             return {
                 "source": source.name,
                 "status": "timeout",
@@ -61,6 +88,8 @@ async def stream_deep_research(
 
     yield {"event": "plan", "topic": topic, "source_count": len(sources), "max_concurrency": max_concurrency}
 
+    # `asyncio.Queue` lets workers push results the instant they finish so we can
+    # stream `source_result` events in real time without waiting for the slowest source.
     queue: asyncio.Queue[dict[str, str]] = asyncio.Queue()
 
     async def worker(src: ResearchSource) -> None:
@@ -71,13 +100,11 @@ async def stream_deep_research(
         for src in sources:
             tg.create_task(worker(src))
 
-        # Stream each source result as soon as it finishes
+        # Stream each source result as soon as it finishes; `**result` unpacks its keys
         for _ in sources:
             result = await queue.get()
             yield {"event": "source_result", **result}
 
-    # Re-collect deduplicated ok findings in deterministic source order? Queue already drained,
-    # so let's track ok findings cleanly while streaming!
     yield {"event": "done", "topic": topic}
 
 

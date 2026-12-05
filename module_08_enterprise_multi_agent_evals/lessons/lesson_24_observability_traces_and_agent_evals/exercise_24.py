@@ -1,8 +1,25 @@
 """Lesson 24 Exercise: Implement Trajectory Scoring & Eval CI Scorecard.
 
-Goal:
-Practice subsequence trajectory evaluation (checking required tools ran in order
-within `max_steps`) and computing a CI pass/fail scorecard with an empty-suite guard.
+WHAT WE ARE BUILDING
+--------------------
+Two core evaluation functions for automated agent CI pipelines:
+1. `score_trajectory`: Verifies that required tools ran in relative order within `max_steps`.
+2. `compute_eval_scorecard`: Aggregates `total`, `passed`, rounded `pass_rate`, and
+   `ci_pass` with a zero-division guard for empty eval suites.
+
+WHY IT MATTERS
+--------------
+Exact-string assertions (`assert reply == "..."`) break whenever an LLM rephrases a
+valid answer. Scoring tool trajectories and gating merges on `pass_rate >= min_pass_rate`
+gives reliable, regression-proof CI feedback.
+
+HOW IT WORKS
+------------
+1. `score_trajectory` checks `len(actual_tools) <= max_steps` and then uses
+   `it = iter(actual_tools)` + `all(req in it for req in required_tools)` so order is
+   enforced while extra intermediate lookups are allowed.
+2. `compute_eval_scorecard` counts `passed` with `sum(1 for r in case_results if r["passed"])`,
+   guards `total == 0` with a ternary expression, and rounds `pass_rate` to 4 decimals.
 
 How to solve:
 1. Replace `raise NotImplementedError(...)` inside `score_trajectory` and
@@ -27,7 +44,7 @@ def score_trajectory(required_tools: list[str], actual_tools: list[str], max_ste
     ```python
     if len(actual_tools) > max_steps:
         return False
-    it = iter(actual_tools)
+    it = iter(actual_tools)  # Forward-only cursor preserves relative tool order
     return all(req in it for req in required_tools)
     ```
     """

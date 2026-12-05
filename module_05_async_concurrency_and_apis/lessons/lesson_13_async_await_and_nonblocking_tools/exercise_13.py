@@ -1,8 +1,23 @@
 """Lesson 13 Exercise: Build Non-Blocking Async Tool Calls.
 
-Goal:
-Practice writing `async def` coroutine functions, yielding control with `await asyncio.sleep()`,
-and fanning out multiple coroutines concurrently using `asyncio.gather()` and `*` unpacking.
+WHAT WE ARE BUILDING:
+1. `async_lookup_service(service_name, delay=0.03)`: A non-blocking coroutine tool
+   that simulates checking a microservice health endpoint.
+2. `gather_service_statuses(services)`: A concurrent fan-out helper that checks an
+   arbitrary list of services simultaneously using `asyncio.gather()` and `*` unpacking.
+
+WHY IT MATTERS:
+- Hardcoding 3 separate `gather(a(), b(), c())` calls breaks as soon as the list of
+  services or tools is dynamic at runtime.
+- Generator expressions `(fn(x) for x in items)` paired with `*` unpacking let an agent
+  fan out over any number of targets in a single clean line.
+
+HOW IT WORKS:
+- `await asyncio.sleep(delay)` suspends only the current coroutine, letting the event
+  loop overlap every service check.
+- `asyncio.gather(*(async_lookup_service(s) for s in services))` unpacks the lazy
+  generator of coroutine objects into positional arguments for `gather`.
+- `run_checks()` verifies both exact ordering and wall-clock concurrency (`elapsed < 0.10s`).
 
 How to solve:
 1. Replace `raise NotImplementedError(...)` inside each function with your implementation

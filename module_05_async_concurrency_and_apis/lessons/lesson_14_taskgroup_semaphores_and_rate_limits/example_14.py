@@ -1,11 +1,24 @@
 """Lesson 14 Example: TaskGroup, Semaphores & Timeouts -> Rate-Limited Agent Tools.
 
-What this script demonstrates:
-- Part A: `asyncio.Semaphore(2)` capping concurrent workers, `nonlocal` state tracking,
-  and `asyncio.TaskGroup` structured concurrency.
-- Part B: Rate-limited + timeout-isolated agent tool fan-out combining a shared
-  `Semaphore`, per-call `asyncio.timeout()`, local `TimeoutError` handling, and
-  typed `list[asyncio.Task[str]]` results.
+WHAT WE ARE BUILDING:
+- Part A: A `Semaphore(2)` concurrency cap demo with `nonlocal` peak-concurrency tracking
+  inside an `asyncio.TaskGroup`.
+- Part B: A rate-limited, timeout-isolated agent tool batch (`fetch_source`) that caps
+  concurrent requests at 2 and isolates slow timeouts per worker.
+
+WHY IT MATTERS:
+- Unbounded `asyncio.gather()` can fire 100+ API calls at once, triggering `429 Too Many
+  Requests` bans or hanging the entire agent turn on one slow endpoint.
+- Combining `Semaphore` + `TaskGroup` + per-worker `asyncio.timeout` keeps throughput high,
+  respects API quotas, and guarantees healthy sibling tools still succeed.
+
+HOW IT WORKS:
+1. Create ONE shared `asyncio.Semaphore(2)` and pass it to every worker.
+2. `async with sem:` acquires a permit (pausing if 0 remain) and always releases it on exit.
+3. `async with asyncio.timeout(timeout_s):` inside `try / except TimeoutError:` isolates
+   slow calls so `TaskGroup` does not cancel healthy sibling tasks.
+4. After exiting `async with asyncio.TaskGroup() as tg:`, all tasks are guaranteed done
+   and `t.result()` returns results in submission order.
 
 Run this file:
     python module_05_async_concurrency_and_apis/lessons/lesson_14_taskgroup_semaphores_and_rate_limits/example_14.py

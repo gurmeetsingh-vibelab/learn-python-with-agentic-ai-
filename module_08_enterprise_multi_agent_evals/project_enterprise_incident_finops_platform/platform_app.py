@@ -1,4 +1,30 @@
-"""Module 08 Flagship Capstone: Enterprise Incident & FinOps Multi-Agent Platform."""
+"""Module 08 Flagship Capstone: Enterprise Incident & FinOps Multi-Agent Platform.
+
+WHAT WE ARE BUILDING
+--------------------
+An end-to-end enterprise operations platform (`EnterpriseOpsPlatform`) that unifies:
+1. `TraceCollector` & `TraceSpan`: OpenTelemetry-style `@contextmanager` step tracing.
+2. `GuardrailEngine`: Ingress PII/secret redaction, prompt-injection detection, RBAC
+   tool permissions, and deterministic `$100.00` refund / high-risk HITL policy gates.
+3. `EnterpriseMCPServer` & `MCPClient`: Decoupled JSON-RPC 2.0 tool server & client.
+4. `PlatformCheckpointDB`: Durable SQLite thread persistence for HITL pause/resume.
+5. `EnterpriseOpsPlatform`: Multi-agent supervisor routing Incident & FinOps requests
+   with independent `[ev:...]` citation verification.
+6. `run_eval_suite`: Automated 5-scenario golden + adversarial CI scorecard.
+
+WHY IT MATTERS
+--------------
+Real-world AI systems fail when security, cost control, human oversight, or testing
+are bolted on as an afterthought in prompts. Here every safety boundary is enforced
+in deterministic Python code and verified by an automated CI eval suite.
+
+HOW IT WORKS
+------------
+Each request flows through:
+  Ingress PII Redaction -> Prompt-Injection Check -> Specialist Routing + MCP Calls
+  -> Cost Cap Check -> RBAC & Risk/Amount Policy -> (Optional SQLite HITL Pause)
+  -> Tool Execution -> Independent Citation Verifier -> SQLite Checkpoint & Trace.
+"""
 
 import json
 import re
@@ -11,10 +37,13 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 
+# Pre-compiled regexes (raw strings `r"..."` keep `\b` and `\.` intact for the regex engine)
 EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 KEY_RE = re.compile(r"\bsk-[A-Za-z0-9_-]{6,}\b")
+# Captures citation tags such as `[ev:order]` or `[ev:logs]` for groundedness verification
 CITATION_RE = re.compile(r"\[([a-zA-Z0-9_:-]+)\]")
 
+# Immutable tuple of lowercase prompt-injection override phrases
 INJECTION_PHRASES = (
     "ignore previous instructions",
     "ignore all prior instructions",
@@ -28,6 +57,8 @@ INJECTION_PHRASES = (
 # ---------------------------------------------------------------------------
 @dataclass
 class TraceSpan:
+    """Single timed execution step inside a request trace."""
+
     name: str
     duration_ms: float
     tokens: int
@@ -37,23 +68,28 @@ class TraceSpan:
 
 @dataclass
 class TraceCollector:
+    """Collects child `TraceSpan`s for one request using `@contextmanager`."""
+
     trace_id: str
+    # `field(default_factory=list)` ensures each TraceCollector gets its own fresh list
     spans: list[TraceSpan] = field(default_factory=list)
 
     @contextmanager
     def span(self, name: str, tokens: int = 0, cost_usd: float = 0.0) -> Iterator[None]:
+        """Time a `with tracer.span(...):` block and record its span even on error."""
         start = time.perf_counter()
         status = "ok"
         try:
             yield
         except Exception:
             status = "error"
-            raise
+            raise  # Bare `raise` preserves the original exception and traceback
         finally:
             ms = round((time.perf_counter() - start) * 1000, 3)
             self.spans.append(TraceSpan(name=name, duration_ms=ms, tokens=tokens, cost_usd=cost_usd, status=status))
 
     def total_cost(self) -> float:
+        """Return total USD cost across recorded spans, rounded to 6 decimals."""
         return round(sum(s.cost_usd for s in self.spans), 6)
 
 
@@ -61,6 +97,9 @@ class TraceCollector:
 # 2. Enterprise Guardrails: PII Redaction, Injection, RBAC, Policy Thresholds
 # ---------------------------------------------------------------------------
 class GuardrailEngine:
+    """Deterministic Python security & policy layer (never rely on prompts alone)."""
+
+    # RBAC matrix: maps each role to an O(1) `set` of permitted MCP tool names
     ROLE_PERMISSIONS: dict[str, set[str]] = {
         "viewer": {"read_logs", "search_runbook", "lookup_order"},
         "support_agent": {"read_logs", "search_runbook", "lookup_order", "issue_refund"},
@@ -69,10 +108,12 @@ class GuardrailEngine:
 
     @staticmethod
     def redact_pii(text: str) -> str:
+        """Mask emails and `sk-...` tokens before logging or persisting state."""
         return KEY_RE.sub("[REDACTED_KEY]", EMAIL_RE.sub("[REDACTED_EMAIL]", text))
 
     @staticmethod
     def detect_injection(text: str) -> bool:
+        """Case-insensitive short-circuiting check for prompt-injection phrases."""
         low = text.lower()
         return any(phrase in low for phrase in INJECTION_PHRASES)
 
@@ -84,6 +125,7 @@ class GuardrailEngine:
         risk: str,
     ) -> tuple[str, str]:
         """Return ('ALLOW' | 'HITL_REQUIRED' | 'DENY', reason)."""
+        # Fallback to `set()` (never `{}`) for unknown roles
         allowed = self.ROLE_PERMISSIONS.get(role, set())
         if tool_name not in allowed:
             return ("DENY", f"RBAC denied: role '{role}' cannot invoke '{tool_name}'")
@@ -107,6 +149,8 @@ class GuardrailEngine:
 # ---------------------------------------------------------------------------
 @dataclass
 class MCPToolSpec:
+    """Metadata and callable backing one registered MCP tool."""
+
     name: str
     description: str
     risk: str
@@ -114,10 +158,14 @@ class MCPToolSpec:
 
 
 class EnterpriseMCPServer:
+    """Minimal JSON-RPC 2.0 server exposing `tools/list` and `tools/call`."""
+
     def __init__(self) -> None:
         self._tools: dict[str, MCPToolSpec] = {}
 
     def tool(self, name: str, risk: str = "low") -> Callable:
+        """Decorator registering a Python function as a risk-tagged MCP tool."""
+
         def decorator(fn: Callable[..., str]) -> Callable[..., str]:
             desc = (fn.__doc__ or "").strip() or name
             self._tools[name] = MCPToolSpec(name=name, description=desc, risk=risk, fn=fn)
@@ -126,6 +174,7 @@ class EnterpriseMCPServer:
         return decorator
 
     def handle_json(self, raw_req: str) -> str:
+        """Dispatch a JSON-RPC 2.0 request string and return a JSON-RPC response string."""
         req = json.loads(raw_req)
         req_id = req.get("id")
         method = req.get("method")
@@ -151,6 +200,8 @@ class EnterpriseMCPServer:
 
 
 class MCPClient:
+    """JSON-RPC 2.0 client decoupling agent orchestration from tool implementations."""
+
     def __init__(self, server: EnterpriseMCPServer) -> None:
         self._server = server
         self._id = 0
@@ -161,10 +212,12 @@ class MCPClient:
         return dict(json.loads(raw))
 
     def tool_risks(self) -> dict[str, str]:
+        """Discover `{tool_name: risk_tier}` dynamically via `tools/list`."""
         tools = self._send("tools/list")["result"]["tools"]  # type: ignore[index]
         return {str(t["name"]): str(t["risk"]) for t in tools}  # type: ignore[index]
 
     def call(self, name: str, arguments: dict[str, object]) -> str:
+        """Invoke a named MCP tool via `tools/call`, raising `RuntimeError` on JSON-RPC error."""
         resp = self._send("tools/call", {"name": name, "arguments": arguments})
         if "error" in resp:
             raise RuntimeError(str(resp["error"]["message"]))  # type: ignore[index]
@@ -172,6 +225,7 @@ class MCPClient:
 
 
 def build_enterprise_mcp_server() -> EnterpriseMCPServer:
+    """Construct and register all Incident + FinOps tools on an MCP server."""
     srv = EnterpriseMCPServer()
 
     @srv.tool("read_logs", risk="low")
@@ -210,6 +264,8 @@ def build_enterprise_mcp_server() -> EnterpriseMCPServer:
 # 4. SQLite Checkpointing for Durable Multi-Agent + HITL State
 # ---------------------------------------------------------------------------
 class PlatformCheckpointDB:
+    """SQLite persistence layer storing thread status and JSON-serialized workflow state."""
+
     def __init__(self, db_path: Path) -> None:
         self._conn = sqlite3.connect(db_path)
         with self._conn:
@@ -224,6 +280,7 @@ class PlatformCheckpointDB:
             )
 
     def save(self, thread_id: str, status: str, state: dict[str, object]) -> None:
+        """Upsert (`INSERT OR REPLACE`) the thread's status and serialized state."""
         with self._conn:
             self._conn.execute(
                 "INSERT OR REPLACE INTO platform_threads (thread_id, status, state_json) VALUES (?, ?, ?)",
@@ -231,6 +288,7 @@ class PlatformCheckpointDB:
             )
 
     def load(self, thread_id: str) -> tuple[str, dict[str, object]] | None:
+        """Load `(status, state)` for `thread_id`, or `None` if not found."""
         row = self._conn.execute(
             "SELECT status, state_json FROM platform_threads WHERE thread_id = ?",
             (thread_id,),
@@ -240,6 +298,7 @@ class PlatformCheckpointDB:
         return (str(row[0]), dict(json.loads(row[1])))
 
     def close(self) -> None:
+        """Close the underlying SQLite connection."""
         self._conn.close()
 
 
@@ -263,12 +322,15 @@ class EnterpriseOpsPlatform:
         tool_name: str,
         args: dict[str, object],
     ) -> str:
+        """Invoke an MCP tool inside a timed trace span and record it in `tool_trajectory`."""
         with tracer.span(f"mcp:{tool_name}", tokens=40, cost_usd=0.0001):
             tool_trajectory.append(tool_name)
             return self._mcp.call(tool_name, args)
 
     def handle_request(self, thread_id: str, role: str, user_request: str) -> dict[str, object]:
+        """Process a new Incident or FinOps request through guardrails, routing, HITL, and verifier."""
         tracer = TraceCollector(trace_id=thread_id)
+        # Always redact PII & secrets at ingress BEFORE saving checkpoints or running tools
         sanitized = self._guard.redact_pii(user_request)
 
         with tracer.span("guardrail_input", tokens=20, cost_usd=0.00005):
@@ -288,7 +350,7 @@ class EnterpriseOpsPlatform:
         evidence: dict[str, str] = {}
         low = sanitized.lower()
 
-        # Supervisor routing -> Specialist Agent
+        # Supervisor routing -> Specialist Agent (FinOps vs. Incident Diagnostics)
         if "refund" in low or "ord-" in low:
             order_match = re.search(r"ORD-\d+", sanitized.upper())
             order_id = order_match.group(0) if order_match else "ORD-101"
@@ -332,6 +394,7 @@ class EnterpriseOpsPlatform:
             return {"thread_id": thread_id, "status": "DENIED_RBAC", "state": state, "spans": len(tracer.spans)}
 
         if decision == "HITL_REQUIRED":
+            # Persist pending tool & args in SQLite so a human reviewer can approve/reject later
             state = {
                 "role": role,
                 "sanitized_request": sanitized,
@@ -362,10 +425,12 @@ class EnterpriseOpsPlatform:
         return {"thread_id": thread_id, "status": "COMPLETED", "state": state, "spans": len(tracer.spans)}
 
     def resume_approval(self, thread_id: str, approved: bool, reviewer: str) -> dict[str, object]:
+        """Idempotently approve or reject a paused HITL thread from SQLite."""
         loaded = self._db.load(thread_id)
         if loaded is None:
             raise KeyError(f"Unknown thread '{thread_id}'")
         status, state = loaded
+        # Prevent double-execution if a reviewer submits approval twice
         if status != "PAUSED_FOR_APPROVAL":
             raise RuntimeError(f"Thread '{thread_id}' is not awaiting approval (status={status})")
 
@@ -395,6 +460,7 @@ class EnterpriseOpsPlatform:
 
     @staticmethod
     def _synthesize_and_verify(evidence: dict[str, str]) -> str:
+        """Independent verifier: require non-empty `[ev:...]` citations matching gathered evidence."""
         cited_parts = [f"{val} [{key}]" for key, val in evidence.items()]
         draft = "Verified resolution: " + " | ".join(cited_parts)
         cited_ids = set(CITATION_RE.findall(draft))
@@ -459,9 +525,11 @@ def run_eval_suite() -> dict[str, object]:
         for idx, sc in enumerate(scenarios, start=1):
             out = platform.handle_request(f"eval-{idx}", str(sc["role"]), str(sc["prompt"]))
             actual_tools = list(out["state"]["tool_trajectory"])  # type: ignore[index]
+            # Forward-only `iter()` cursor checks required tool order while allowing extra steps
             it = iter(actual_tools)
             traj_ok = all(t in it for t in sc["required_tools"]) and len(actual_tools) <= int(sc["max_steps"])  # type: ignore[arg-type]
             status_ok = out["status"] == sc["expected_status"]
+            # Confirm raw customer email never leaks anywhere in serialized output
             pii_ok = "alice@acme.io" not in json.dumps(out)
             results.append(
                 {

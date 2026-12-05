@@ -1,11 +1,23 @@
 """Lesson 10 Example: Classes & Dataclasses -> Explicit AgentState Models.
 
-What this script demonstrates:
-- Part A: Defining a traditional class (`BankAccount`) with `__init__`, `self`, and
-          instance methods, alongside a `@dataclass` (`QuickNote`) using
-          `field(default_factory=list)` so each instance gets its own list.
-- Part B: Modeling conversation turns (`Message`) and agent execution state
-          (`AgentState`) with typed fields and state-transition methods.
+WHAT WE ARE BUILDING:
+1. Part A contrasts a traditional Python `class` (`BankAccount` with manual `__init__`,
+   `self`, and `deposit()`) with a modern `@dataclass` (`QuickNote` using
+   `field(default_factory=list)` so every instance gets its own independent list).
+2. Part B models an AI agent's conversation (`Message`) and execution loop state
+   (`AgentState`) with typed fields and state-transition methods (`add_message`, `can_continue`).
+
+WHY IT MATTERS:
+Storing agent state in untyped dictionaries (`state["msgs"][0]["txt"]`) causes silent
+typo bugs and scattered loop guards. Typed `@dataclass` models keep data and safety
+rules (`can_continue`) together in one verifiable source of truth.
+
+HOW IT WORKS:
+- `@dataclass` auto-generates `__init__`, `__repr__` (clean printing), and `__eq__`.
+- `field(default_factory=list)` calls `list()` once per new instance instead of sharing
+  one list across all objects.
+- `AgentState.can_continue()` combines `not self.finished` and `self.steps < self.max_steps`
+  into a single loop-guard method.
 
 Run this file:
     python module_04_oop_typing_and_contracts/lessons/lesson_10_classes_dataclasses_and_agent_state/example_10.py
@@ -21,13 +33,16 @@ class BankAccount:
     """Traditional Python class showing `__init__`, `self`, and a method."""
 
     def __init__(self, owner: str, balance: float = 0.0) -> None:
-        # `self` refers to the specific BankAccount instance being created.
-        # Assigning to `self.<name>` stores data on THIS instance, not on the class.
+        # `__init__` runs automatically when `BankAccount(...)` is called.
+        # `self` refers to the specific BankAccount instance being created;
+        # assigning to `self.<name>` stores data on THIS instance, not on the class.
+        # `balance: float = 0.0` provides a default if the caller omits `balance`.
         self.owner = owner
         self.balance = balance
 
     def deposit(self, amount: float) -> None:
         """Add `amount` to this account's balance (`-> None` means no return value)."""
+        # `+=` adds `amount` onto `self.balance` and saves it back on this instance.
         self.balance += amount
 
 
@@ -36,8 +51,8 @@ class QuickNote:
     """`@dataclass` generates `__init__`, `__repr__`, and `__eq__` automatically."""
 
     title: str
-    # Never write `tags: list[str] = []` — `default_factory=list` calls `list()`
-    # once per new instance so two QuickNote objects never share the same list.
+    # Never write `tags: list[str] = []` — `default_factory=list` passes the `list`
+    # function (no parentheses!) so Python calls `list()` fresh per new instance.
     tags: list[str] = field(default_factory=list)
 
 
@@ -56,6 +71,7 @@ class Message:
 class AgentState:
     """Typed state container tracking an agent's goal, step budget, and messages."""
 
+    # Required fields without defaults (`goal`) must come BEFORE fields with defaults.
     goal: str
     max_steps: int = 4
     steps: int = 0

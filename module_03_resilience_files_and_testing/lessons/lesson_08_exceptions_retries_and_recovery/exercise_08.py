@@ -1,13 +1,21 @@
 """Lesson 08 Exercise: Safe Input Parsing & Bounded Retry Helper.
 
-Goal:
-Practice catching specific exceptions (`(ValueError, TypeError)`), guarding against
-Python's `int(True) == 1` trap, and building a retry wrapper returning `(success, message)`.
+WHAT WE ARE BUILDING:
+Two resilience primitives used in agent tool validation and execution:
+  1. `safe_parse_positive_int(raw_value)` -> `int | None`: safely parses user or
+     model arguments into a positive integer without crashing or accepting booleans.
+  2. `retry_operation(operation, max_attempts)` -> `tuple[bool, str]`: retries a
+     zero-argument callable up to `max_attempts` times and returns `(success, message)`.
 
-How to solve:
+WHY IT MATTERS:
+LLMs frequently pass malformed arguments (`"abc"`, `None`, `0`, or `True`) to tools,
+and external APIs suffer transient glitches. Guarding inputs and bounding retries
+keeps your agent loop predictable and crash-free.
+
+HOW IT WORKS:
 1. Replace `raise NotImplementedError(...)` inside `safe_parse_positive_int` and
    `retry_operation` with your implementation.
-2. Run this file to verify:
+2. Run this file to verify against the built-in `assert` self-checks:
        python module_03_resilience_files_and_testing/lessons/lesson_08_exceptions_retries_and_recovery/exercise_08.py
 """
 
@@ -22,9 +30,11 @@ def safe_parse_positive_int(raw_value: object) -> int | None:
     - `"0"`, `"-3"`, `"abc"`, `None`, `True` -> `None`
 
     Step-by-step hints:
-    1. Check `if isinstance(raw_value, bool): return None` FIRST (since `int(True)` is `1`!).
-    2. Inside `try:`, convert `val = int(raw_value)` (note `# type: ignore[arg-type]` if using mypy).
-    3. Catch `(ValueError, TypeError)` and `return None` (`ValueError` for `"abc"`, `TypeError` for `None`).
+    1. Check `if isinstance(raw_value, bool): return None` FIRST!
+       (In Python, `bool` subclasses `int`, so `int(True)` silently returns `1`.)
+    2. Inside `try:`, convert `val = int(raw_value)` (add `# type: ignore[arg-type]` if needed).
+    3. Catch `(ValueError, TypeError)` and `return None`
+       (`ValueError` catches `"abc"`; `TypeError` catches `None`).
     4. Check `if val <= 0: return None`, otherwise `return val`.
     """
     # TODO: Implement safe_parse_positive_int
@@ -63,6 +73,7 @@ def run_checks() -> None:
     attempts = 0
 
     def succeed_on_second() -> str:
+        # `nonlocal` allows this nested helper to increment `attempts` in `run_checks()`.
         nonlocal attempts
         attempts += 1
         if attempts == 1:

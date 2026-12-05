@@ -1,10 +1,23 @@
 """Lesson 20 Example: Decorators & JSON-RPC -> Decoupled MiniMCP Server & Client.
 
-This script demonstrates two progressive layers:
+WHAT WE ARE BUILDING:
+  A decoupled `MiniMCPServer` ("hands") and `MiniMCPClient` ("brain") that
+  communicate strictly over JSON-RPC 2.0 strings (`tools/list` & `tools/call`):
   - Part A: How a Python `@decorator(arg)` factory uses a closure to register
     functions in a dictionary at definition time while returning `fn` unchanged.
-  - Part B: A decoupled `MiniMCPServer` (tools/"hands") and `MiniMCPClient`
-    (agent/"brain") that communicate strictly via JSON-RPC 2.0 strings.
+  - Part B: A full MCP server/client pair using `@dataclass`, `fn.__doc__`,
+    `**args` unpacking, and `-32601`/`-32602` JSON-RPC error codes.
+
+WHY IT MATTERS:
+  Separating tools into an MCP server lets any agent (CLI, Slack, LangGraph)
+  discover schemas dynamically and invoke tools without duplicating wrappers or
+  holding raw API credentials in the agent process.
+
+HOW IT WORKS:
+  1. `@server.tool(...)` captures tool metadata + `fn.__doc__` in `MCPToolDef`.
+  2. `MiniMCPClient._send()` serializes requests with `json.dumps` and parses
+     responses with `json.loads`, enforcing a clean JSON-only wire boundary.
+  3. `MiniMCPServer.handle_json()` routes `tools/list`, `tools/call`, or `-32601`.
 
 Run this file:
     python module_07_graphs_mcp_and_hitl/lessons/lesson_20_mcp_tool_servers_and_jsonrpc/example_20.py

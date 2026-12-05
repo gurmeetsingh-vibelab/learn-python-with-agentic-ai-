@@ -1,12 +1,28 @@
 r"""Lesson 23 Example: Regex & Policy Engines -> Enterprise Agent Guardrails.
 
-What this script demonstrates:
-- Part A: Pre-compiling regex patterns (`re.compile`) with raw strings (`r"..."`) and
-          word boundaries (`\b`) to redact emails and API keys via `.sub(...)`.
-- Part B: Defense-in-depth guardrails in deterministic Python code:
-          1. Case-insensitive prompt-injection detection (`any(...)`).
-          2. RBAC policy matrix (`dict[str, set[str]]`) + deterministic refund cap (`$100.00`).
-          3. Stateful `CostCircuitBreaker` blocking runaway spend before budget overshoot.
+WHAT WE ARE BUILDING
+--------------------
+Four deterministic Python guardrail layers that protect an enterprise agent:
+1. `redact_pii`: Pre-compiled regexes (`re.compile` + `r"..."` + `\b`) masking emails and `sk-...` keys.
+2. `is_prompt_injection`: Case-insensitive short-circuiting `any(...)` override detector.
+3. `check_tool_policy`: RBAC `set` permission matrix + `$100.00` refund HITL cap.
+4. `CostCircuitBreaker`: Predictive USD budget guard (`spent + cost > max_cost`).
+
+WHY IT MATTERS
+--------------
+LLM system prompts are not a security boundary. Prompt injection (direct or indirect)
+can trick a model into calling privileged tools or leaking secrets. Enforcing PII
+redaction, RBAC, spend caps, and circuit breakers in deterministic Python guarantees
+safety even when the model is misled.
+
+HOW IT WORKS
+------------
+1. Regexes are compiled once at module import using raw strings `r"..."` so `\b` and `\.`
+   reach the regex engine intact.
+2. `INJECTION_PATTERNS` is an immutable `tuple` checked via `any(p in text.lower() ...)`.
+3. `check_tool_policy` performs O(1) `tool_name not in allowed` set lookup and returns
+   `(allowed, reason)` as `tuple[bool, str]`.
+4. `CostCircuitBreaker.charge` checks `spent + cost > max_cost` *before* mutating `spent_usd`.
 
 Run this file:
     python module_08_enterprise_multi_agent_evals/lessons/lesson_23_enterprise_guardrails_rbac_pii_and_budgets/example_23.py
@@ -57,8 +73,10 @@ def check_tool_policy(role: str, tool_name: str, args: dict[str, object]) -> tup
 
     # Even when RBAC allows the tool, deterministic business caps enforce HITL approval.
     if tool_name == "issue_refund":
+        # `# type: ignore[arg-type]` tells static type checkers `float(...)` on `object` is intentional.
         amount = float(args.get("amount_usd", 0.0))  # type: ignore[arg-type]
         if amount > 100.0:
+            # `:.2f` formats floating-point USD amounts with exactly 2 decimal places (e.g. `$250.00`).
             return (False, f"REQUIRE_HITL: refund ${amount:.2f} exceeds $100.00 auto-approval cap")
 
     return (True, "ALLOWED")
@@ -73,6 +91,7 @@ class CostCircuitBreaker:
 
     def charge(self, cost_usd: float) -> bool:
         """Attempt to reserve `cost_usd`; trip (return False) before overspending."""
+        # Predictive check: test `spent + cost > max` BEFORE adding `cost_usd` to `self.spent_usd`.
         if self.spent_usd + cost_usd > self.max_cost_usd:
             return False
         self.spent_usd += cost_usd

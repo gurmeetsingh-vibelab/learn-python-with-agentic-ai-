@@ -1,8 +1,19 @@
 """Lesson 20 Exercise: Build a JSON-RPC MCP Tool Server with @tool Decorator.
 
-Goal:
-Practice writing a `@server.tool(...)` decorator and dispatching `tools/list` and
-`tools/call` JSON-RPC requests with proper error responses.
+WHAT WE ARE BUILDING:
+  An in-memory `MCPToolServer` supporting `@srv.tool(name, description)` and a
+  JSON-RPC 2.0 `handle_request()` dispatcher for `tools/list` and `tools/call`.
+
+WHY IT MATTERS:
+  Every MCP server (including `FastMCP`) relies on two core mechanics: a
+  decorator closure that registers functions without replacing them, and a
+  JSON-RPC router that maps invalid methods/params to `-32601` and `-32602`.
+
+HOW IT WORKS:
+  1. `tool()` returns `decorator(fn)` which stores `{"name", "description", "fn"}`
+     in `self._tools[name]` and returns `fn` unchanged.
+  2. `handle_request()` handles `tools/list` (excluding `"fn"`), `tools/call`
+     (unpacking `fn(**args)` inside `try / except TypeError`), and `-32601`.
 
 How to solve:
 1. Complete `MCPToolServer` (`tool` and `handle_request`).

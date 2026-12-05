@@ -1,9 +1,22 @@
 """Lesson 16 Exercise: Build a Persistent SQLite Key-Value Memory Store.
 
-Goal:
-Practice `sqlite3` table creation with a composite `PRIMARY KEY`, transactional
-writes via `with self._conn:`, parameterized `INSERT OR REPLACE` and `SELECT`
-queries using `?` placeholders, `.fetchone()`, and safe `.close()` cleanup.
+WHAT WE ARE BUILDING:
+- `SQLiteMemoryStore`: A disk-backed per-thread key-value memory store keyed by
+  `(thread_id, key) -> value` in a SQLite table `kv_memory`.
+
+WHY IT MATTERS:
+- Agents often need durable key-value facts per conversation thread (e.g.,
+  `user_tier = "vip"`, `preferred_language = "en"`) that survive restarts and
+  can be overwritten cleanly as user details change.
+
+HOW IT WORKS:
+1. `__init__` opens `sqlite3.connect(db_path)` and runs `CREATE TABLE IF NOT EXISTS`
+   inside `with self._conn:` with composite `PRIMARY KEY (thread_id, key)`.
+2. `put` uses `INSERT OR REPLACE` with `?` placeholders so updating an existing
+   `(thread_id, key)` overwrites the old value without raising `IntegrityError`.
+3. `get` runs a parameterized `SELECT value ...` with `.fetchone()`, returning
+   `None` when `row is None` or `str(row[0])` when found.
+4. `close` calls `self._conn.close()` to release OS file locks.
 
 How to solve:
 1. Replace `raise NotImplementedError(...)` inside each method of
@@ -12,9 +25,9 @@ How to solve:
        python module_06_persistence_and_hybrid_rag/lessons/lesson_16_sqlite_checkpointing_and_memory/exercise_16.py
 """
 
-import sqlite3
-import tempfile
-from pathlib import Path
+import sqlite3   # Built-in SQLite database driver
+import tempfile  # Auto-cleaned temporary folder for test isolation
+from pathlib import Path  # Cross-platform file path handling (`/` operator)
 
 
 class SQLiteMemoryStore:
@@ -25,7 +38,7 @@ class SQLiteMemoryStore:
 
         Step-by-step hints:
         1. Open the connection and save it on `self._conn = sqlite3.connect(db_path)`.
-        2. Inside `with self._conn:`, execute:
+        2. Inside `with self._conn:` (commits transaction, keeps connection open), execute:
                CREATE TABLE IF NOT EXISTS kv_memory (
                    thread_id TEXT NOT NULL,
                    key TEXT NOT NULL,
@@ -55,7 +68,7 @@ class SQLiteMemoryStore:
     def get(self, thread_id: str, key: str) -> str | None:
         """Return stored `value` for `(thread_id, key)`, or `None` if not found.
 
-        (`-> str | None` means the method returns either a `str` or `None`.)
+        (`-> str | None` is a union type hint: returns either a `str` or `None`.)
 
         Worked Examples:
         - `store.get("t1", "user_tier")` -> `"vip"`

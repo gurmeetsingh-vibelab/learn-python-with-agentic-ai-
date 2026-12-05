@@ -22,6 +22,8 @@ Imagine building five different AI assistants—a CLI triage agent, a Slack bot,
 | `Callable[..., str]` | A type hint describing any function accepting arbitrary arguments (`...`) that returns a `str`. | `fn: Callable[..., str]` |
 | `tuple[str, ...]` | A type hint for a tuple containing zero or more `str` elements (variable length, unlike fixed `tuple[str, int]`). | `required_args: tuple[str, ...] = ()` |
 | `dict[str, object] \| None` | A Python 3.10+ union type hint meaning a value may be either a `dict[str, object]` or `None`. | `params: dict[str, object] \| None = None` |
+| List Comprehension | A compact `[expr for item in iterable if cond]` expression that builds a new list in one readable line. | `[a for a in spec.required_args if a not in args]` |
+| Short-Circuit `or` Fallback | Evaluates `a or b` and returns `b` whenever `a` is falsy (`None`, `""`, `{}`), preventing `AttributeError` or `None` surprises. | `params or {}` or `(fn.__doc__ or "").strip()` |
 | `json.dumps` / `json.loads` | Converts Python dicts/lists into a JSON text string (`dumps`) and parses a JSON text string back into Python objects (`loads`). | `req = json.dumps({...}); data = json.loads(raw)` |
 | Brain / Hands Decoupling | Architecture separating agent reasoning (MCP Client) from tool execution & credentials (MCP Server) over a clean JSON boundary. | `MiniMCPClient` never accesses `server._tools` directly |
 
@@ -35,7 +37,7 @@ At its core, a Python **decorator** is syntactic sugar: writing `@my_dec` above 
 When a decorator takes **arguments**—like `@server.tool("read_metrics", risk="low")`—Python actually runs **two calls in a row**:
 1. First, `server.tool("read_metrics", risk="low")` runs and returns an inner function `decorator`.
 2. Next, Python immediately calls `decorator(read_metrics)` with the decorated function `fn`.
-3. `decorator` registers `fn` in `self._tools` (a side effect at import/definition time!) and **must `return fn`** so the original function remains callable by its normal Python name.
+3. `decorator` registers `fn` in `self._tools` (a side effect at definition time!) and **must `return fn`** so the original function remains callable by its normal Python name.
 
 ```python
 class Registry:
@@ -59,22 +61,22 @@ print(square(5))               # 25 (normal Python call still works)
 print(reg.tools["square"](5))  # 25 (registry lookup also works)
 ```
 
-Notice what happens if you forget `return fn`: `square` becomes `None`, and calling `square(5)` crashes with `TypeError: 'NoneType' object is not callable`!
+Notice what happens if you forget `return fn`: `square` becomes `None`, and calling `square(5)` crashes with `TypeError: 'NoneType' object is not callable`! Why does `decorator` still remember `self` and `name` even after `reg.tool("square")` has already returned? Because of a **closure**—Python bundles the enclosing local variables (`self`, `name`, `required_args`, `risk`) together with the inner function object.
 
 ### 1.2 Reading Docstrings (`fn.__doc__`) and Short-Circuit `or` Chains
-Every Python function stores its triple-quoted docstring in `fn.__doc__`. If no docstring was written, `fn.__doc__` is `None`. Look at how `MiniMCPServer.tool` turns that into a reliable description:
+Every Python function stores its triple-quoted docstring in a special dunder ("double underscore") attribute: `fn.__doc__`. If no docstring was written, `fn.__doc__` is `None`. Look at how `MiniMCPServer.tool` turns that into a reliable tool description:
 
 ```python
 desc = (fn.__doc__ or "").strip() or f"Execute {name}"
 ```
 
-Step by step:
-1. If `fn.__doc__` is `None`, `None or ""` evaluates to `""` so `.strip()` never crashes with `AttributeError`.
-2. `.strip()` removes leading/trailing spaces and newlines.
-3. If the stripped string is empty (`""`, which is falsy), `"" or f"Execute {name}"` falls back to `"Execute read_metrics"`.
+Let's trace this left to right:
+1. If `fn.__doc__` is `None`, `None or ""` evaluates to `""` so `.strip()` never crashes with `AttributeError: 'NoneType' object has no attribute 'strip'`.
+2. `.strip()` removes leading/trailing spaces and newlines from multi-line docstrings.
+3. If the stripped string is empty (`""`, which is falsy in Python), `"" or f"Execute {name}"` falls back to `"Execute read_metrics"`.
 
 ### 1.3 `@dataclass`, `tuple[str, ...]`, and `Callable[..., str]`
-Instead of storing raw nested dictionaries inside `MiniMCPServer._tools`, `example_20.py` defines a typed record with `@dataclass`:
+Instead of storing raw nested dictionaries inside `MiniMCPServer._tools`, `example_20.py` defines a typed record using `@dataclass`:
 
 ```python
 from dataclasses import dataclass
@@ -89,9 +91,9 @@ class MCPToolDef:
     fn: Callable[..., str]
 ```
 
-- **`@dataclass`** writes `__init__(self, name, description, required_args, risk, fn)` and a clean `__repr__` automatically.
-- **`tuple[str, ...]`**: Adding `, ...` (ellipsis) inside `tuple[...]` means "any number of `str` items" (e.g., `()` or `("service",)` or `("env", "region")`). Note the 1-item tuple syntax `("service",)`—without the trailing comma, Python treats `("service")` as a plain string!
-- **`Callable[..., str]`**: Inside `Callable`, the ellipsis `...` means "accepts any parameter signature," while the second slot `str` specifies the return type.
+- **`@dataclass`** writes `__init__(self, name, description, required_args, risk, fn)` and a readable `__repr__` automatically, saving boilerplate.
+- **`tuple[str, ...]`**: Adding `, ...` (ellipsis) inside `tuple[...]` means "zero or more `str` items" (e.g., `()`, `("service",)`, or `("env", "region")`). Watch out for Python's 1-item tuple syntax: `("service",)` needs a trailing comma! Without that comma, `("service")` is just a plain `str` in parentheses.
+- **`Callable[..., str]`**: Inside `Callable`, the ellipsis `...` means "accepts any parameter signature," while `str` after the comma specifies the return type.
 
 ### 1.4 Unpacking JSON Dictionaries with `**args` & Catching `TypeError`
 When a JSON-RPC client sends `{"service": "checkout"}`, `json.loads(...)` gives you a Python `dict`. How do you call a Python function whose parameter names match the keys of that dict? With **`**` keyword argument unpacking**:
@@ -104,7 +106,7 @@ args = {"service": "checkout"}
 result = read_metrics(**args)   # Identical to: read_metrics(service="checkout")
 ```
 
-If an LLM hallucinates an extra key (`{"srv": "checkout"}`) or omits a required parameter (`{}`), `fn(**args)` raises Python's **`TypeError`**. A production tool server catches `TypeError` and translates it into a structured JSON-RPC `-32602` error response rather than crashing the server process.
+If an LLM hallucinates an extra key (`{"srv": "checkout"}`) or omits a required parameter (`{}`), `fn(**args)` raises Python's **`TypeError`**. A production tool server catches `TypeError` (`except TypeError as exc:`) and translates it into a structured JSON-RPC `-32602` error response so the server never crashes and the LLM can read the message and fix its call.
 
 ### 1.5 List Comprehensions, Union Types (`| None`), and `json.dumps` / `json.loads`
 `example_20.py` uses two concise list comprehensions inside `handle_json`:
@@ -133,7 +135,7 @@ def _send(self, method: str, params: dict[str, object] | None = None) -> dict[st
 - **Why `json.dumps` -> `handle_json` -> `json.loads`?** Serializing to a JSON string and parsing it back enforces a real wire boundary: if you accidentally put a raw Python function object (`t.fn`) inside `tools/list`, `json.dumps` immediately catches the mistake with `TypeError: Object of type function is not JSON serializable`.
 
 ### 1.6 JSON-RPC 2.0 Message Format & Standard Error Codes
-JSON-RPC 2.0 is a minimal, transport-agnostic protocol (works over stdin/stdout pipes, HTTP POST, or SSE streams):
+JSON-RPC 2.0 is a minimal, transport-agnostic protocol (it works identically over stdin/stdout pipes, HTTP POST, or SSE streams):
 
 - **Request:**
   `{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "read_metrics", "arguments": {"service": "checkout"}}}`
@@ -179,52 +181,53 @@ Without a shared protocol, every AI framework requires custom tool bindings:
 | `fn.__doc__` -> tool description | Function docstring -> MCP schema description |
 | `"tools/list"` & `"tools/call"` JSON-RPC | Built-in MCP `list_tools` & `call_tool` handlers |
 
+### 2.3 Runnable Examples in Action
+
+**Example 1: Registering Tools, Discovering Schemas (`tools/list`), and Calling a Tool (`tools/call`)**
+```python
+from example_20 import MiniMCPClient, MiniMCPServer
+
+srv = MiniMCPServer("support-mcp")
+
+@srv.tool("lookup_order", required_args=("order_id",), risk="low")
+def lookup_order(order_id: str) -> str:
+    """Look up order status and shipping carrier by order ID."""
+    return f"Order {order_id}: shipped via BlueDart"
+
+@srv.tool("issue_refund", required_args=("order_id", "amount"), risk="high")
+def issue_refund(order_id: str, amount: int) -> str:
+    """Refund a customer order (requires HITL approval)."""
+    return f"Refunded ${amount} for {order_id}"
+
+client = MiniMCPClient(srv)
+tools = client.list_tools()
+print("Discovered:", [(t["name"], t["risk"]) for t in tools])
+print("Order call:", client.call_tool("lookup_order", {"order_id": "ORD-42"}))
+```
+Output:
+```text
+Discovered: [('lookup_order', 'low'), ('issue_refund', 'high')]
+Order call: {'jsonrpc': '2.0', 'id': 2, 'result': {'content': 'Order ORD-42: shipped via BlueDart'}}
+```
+
+**Example 2: Structured JSON-RPC Errors (`-32601` Method Not Found vs. `-32602` Invalid Params)**
+```python
+# Continuing with `client` from Example 1:
+print("Unknown method:", client._send("resources/list"))
+print("Missing args  :", client.call_tool("issue_refund", {"order_id": "ORD-42"}))
+```
+Output:
+```text
+Unknown method: {'jsonrpc': '2.0', 'id': 3, 'error': {'code': -32601, 'message': "Unknown method 'resources/list'"}}
+Missing args  : {'jsonrpc': '2.0', 'id': 4, 'error': {'code': -32602, 'message': "Missing required args: ['amount']"}}
+```
+
 ---
 
-## Part 3: Line-by-Line Walkthrough of `example_20.py`
+## Practice: Run the Example & Exercise
 
-1. **Lines 14–30 (Imports & `MCPToolDef`):** Imports `json`, `dataclass`, and `Callable`, then defines `MCPToolDef` to bundle each tool's name, docstring description, `required_args` tuple, `risk` level, and Python callable `fn`.
-2. **Lines 33–60 (`MiniMCPServer.__init__` & `@server.tool`):**
-   - `__init__` stores `server_name` and initializes `self._tools = {}`.
-   - `tool(name, required_args=(), risk="low")` defines and returns the closure `decorator(fn)`.
-   - Inside `decorator(fn)` (lines 47–58), `(fn.__doc__ or "").strip() or f"Execute {name}"` extracts the docstring, registers `MCPToolDef` in `self._tools[name]`, and executes `return fn` so the decorated function stays intact.
-3. **Lines 62–108 (`MiniMCPServer.handle_json`):**
-   - **Lines 64–67:** Parses `raw_request` with `json.loads` and extracts `id`, `method`, and `params`.
-   - **Lines 70–81 (`tools/list`):** Builds a list of JSON-safe dicts (`name`, `description`, `list(t.required_args)`, `risk`—never `t.fn`) and serializes the `"result": {"tools": listed}` envelope.
-   - **Lines 84–105 (`tools/call`):** Looks up `spec = self._tools.get(tool_name)`. Returns `-32602` if `spec is None` or if any `required_args` are missing from `args`. Otherwise calls `spec.fn(**args)` and returns `{"result": {"content": output}}`.
-   - **Line 108:** Returns `-32601` (`Unknown method`) for any other method name.
-4. **Lines 111–135 (`MiniMCPClient`):** Tracks an auto-incrementing `self._next_id`, wraps `method` + `params or {}` into JSON-RPC strings in `_send`, calls `self._server.handle_json(req)`, and exposes clean `list_tools()` and `call_tool(name, arguments)` methods.
-5. **Lines 138–180 (`main`):**
-   - **Part A (Lines 142–158):** Demonstrates a minimal `@command("hello")` decorator registering `say_hello` into `commands["hello"]`.
-   - **Part B (Lines 163–180):** Registers `read_metrics` (`risk="low"`) and `restart_service` (`risk="high"`), creates `MiniMCPClient(server)`, and prints 4 calls: `list_tools()`, a valid `read_metrics` call, a missing-argument call (`-32602`), and an unknown-tool call (`-32602`).
+Run the worked example first to see decorator registration and JSON-RPC 2.0 round-trips in action, then complete `MCPToolServer` in the exercise file until all 5 checks pass:
 
----
-
-## Part 4: Step-by-Step Guide for `exercise_20.py`
-
-In [exercise_20.py](exercise_20.py), complete `MCPToolServer` so all 5 assertions in `run_checks()` pass without modifying the test checks.
-
-1. **`tool(self, name: str, description: str) -> Callable`:**
-   - Define `def decorator(fn: Callable) -> Callable:` inside `tool`.
-   - Store `self._tools[name] = {"name": name, "description": description, "fn": fn}`.
-   - `return fn` inside `decorator`, and `return decorator` from `tool`.
-2. **`handle_request(self, request: dict[str, object]) -> dict[str, object]`:**
-   - Extract `req_id = request.get("id")`, `method = request.get("method")`, and `params = request.get("params", {})` (if `params` could be non-dict, ensure it's a dict, e.g., `params = request.get("params") or {}`).
-   - **Branch 1 (`method == "tools/list"`):** Build `tools = [{"name": t["name"], "description": t["description"]} for t in self._tools.values()]` (explicitly excluding `"fn"`) and return `{"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools}}`.
-   - **Branch 2 (`method == "tools/call"`):**
-     - Read `tool_name = params.get("name")` and `args = params.get("arguments", {})`.
-     - If `tool_name not in self._tools`: return `{"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": f"Unknown tool '{tool_name}'"}}`.
-     - Look up `fn = self._tools[tool_name]["fn"]` and run `output = fn(**args)` inside `try: ... except TypeError as exc:` (returning an error dict with `"code": -32602` and `"message": str(exc)` on `TypeError`).
-     - Return `{"jsonrpc": "2.0", "id": req_id, "result": {"content": output}}`.
-   - **Branch 3 (fallback):** Return `{"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown method '{method}'"}}`.
-3. **What `run_checks()` verifies:**
-   - Check 1 asserts `add(2, 3) == 5` (proving your decorator returned `fn` unchanged).
-   - Check 2 asserts `tools/list` returns exact `[{"name": "add", "description": "Add two integers"}]`.
-   - Check 3 asserts `tools/call` with `{"a": 4, "b": 6}` returns `{"content": 10}`.
-   - Check 4 asserts calling `"missing"` returns error code `-32602`.
-   - Check 5 asserts calling `"unknown/method"` returns error code `-32601`.
-
-Run both files to verify:
 ```bash
 python module_07_graphs_mcp_and_hitl/lessons/lesson_20_mcp_tool_servers_and_jsonrpc/example_20.py
 python module_07_graphs_mcp_and_hitl/lessons/lesson_20_mcp_tool_servers_and_jsonrpc/exercise_20.py

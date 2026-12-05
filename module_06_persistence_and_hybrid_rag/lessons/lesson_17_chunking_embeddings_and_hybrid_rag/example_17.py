@@ -1,10 +1,26 @@
 """Lesson 17 Example: Chunking & Cosine Similarity -> Hybrid RAG with RRF.
 
-What this script demonstrates:
-- Part A: Sliding-window word chunking with overlap (`chunk_text`) and vector
-  cosine similarity using `zip()` and `math.sqrt()`.
-- Part B: Hybrid RAG retrieval combining exact keyword overlap with bag-of-words
-  cosine similarity via Reciprocal Rank Fusion (`1 / (k + rank)`).
+WHAT WE ARE BUILDING:
+- Part A: A sliding-window word chunker (`chunk_text`) with overlap validation,
+  plus a pure-Python `cosine_similarity()` function built with `zip()` and `math.sqrt()`.
+- Part B: A complete Hybrid RAG retriever that runs exact keyword matching and
+  bag-of-words cosine similarity in parallel, then merges their ranked lists
+  using Reciprocal Rank Fusion (`reciprocal_rank_fusion`).
+
+WHY IT MATTERS:
+- Zero-overlap chunking slices facts in half at chunk boundaries.
+- Vector-only search struggles with exact rare identifiers like `ERR_503`, while
+  keyword-only search misses paraphrased concepts.
+- Hybrid RAG + RRF combines both signals without fragile score-scaling hacks.
+
+HOW IT WORKS:
+1. `chunk_text` steps through `words` by `step = chunk_size - overlap`, slices
+   `words[start : start + chunk_size]`, and breaks once the end is reached.
+2. `tokenize` lowercases text and extracts `[a-z0-9_]+` tokens (keeping `err_503` intact).
+3. `cosine_similarity` computes `dot / (norm_a * norm_b)` with a zero-norm guard.
+4. `vocab` is built via set union `|` across all docs and the query so every
+   vector shares the same coordinate space.
+5. `reciprocal_rank_fusion` sums `1.0 / (k + rank)` with `enumerate(..., start=1)`.
 
 Run this file:
     python module_06_persistence_and_hybrid_rag/lessons/lesson_17_chunking_embeddings_and_hybrid_rag/example_17.py
@@ -19,7 +35,7 @@ def chunk_text(text: str, chunk_size: int, overlap: int) -> list[str]:
     # Guard against invalid sizes: if `overlap >= chunk_size`, `step <= 0` would stall!
     if overlap < 0 or overlap >= chunk_size:
         raise ValueError("Require 0 <= overlap < chunk_size")
-    words = text.split()  # Splits on whitespace into a list of words
+    words = text.split()  # Splits on any whitespace into a `list[str]` of words
     if not words:
         return []
     chunks: list[str] = []  # Explicit type annotation for an empty list of strings
@@ -27,7 +43,7 @@ def chunk_text(text: str, chunk_size: int, overlap: int) -> list[str]:
     for start in range(0, len(words), step):
         # List slicing `[start : start + chunk_size]` safely caps at the end of `words`
         piece = words[start : start + chunk_size]
-        chunks.append(" ".join(piece))  # Join words back into a space-separated string
+        chunks.append(" ".join(piece))  # Glue words back into a space-separated string
         # Stop once this chunk reaches the end of `words` so we don't emit tiny trailing tails
         if start + chunk_size >= len(words):
             break
@@ -47,7 +63,7 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
     # Euclidean norm (length) = sqrt(sum of squares)
     norm_a = math.sqrt(sum(x * x for x in a))
     norm_b = math.sqrt(sum(y * y for y in b))
-    # Guard against division by zero if either vector is all zeros
+    # Guard against ZeroDivisionError if either vector is all zeros
     if norm_a == 0.0 or norm_b == 0.0:
         return 0.0
     return dot / (norm_a * norm_b)

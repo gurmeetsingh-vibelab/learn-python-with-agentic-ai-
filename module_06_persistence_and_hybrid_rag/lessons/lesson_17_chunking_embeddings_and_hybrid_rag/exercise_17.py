@@ -1,8 +1,20 @@
 """Lesson 17 Exercise: Overlapping Word Chunker & Reciprocal Rank Fusion.
 
-Goal:
-Practice sliding-window list slicing with overlap validation and implementing
-Reciprocal Rank Fusion (RRF) across multiple retriever outputs.
+WHAT WE ARE BUILDING:
+- `chunk_words`: A sliding-window word chunker with overlap validation.
+- `reciprocal_rank_fusion`: A rank-fusion function that merges multiple
+  ranked document-ID lists into a single ordered `list[str]`.
+
+WHY IT MATTERS:
+- Overlapping chunks keep facts intact across window boundaries before indexing.
+- RRF is the standard, scale-free way to merge keyword (BM25) and vector
+  retrievers in Hybrid RAG pipelines.
+
+HOW IT WORKS:
+1. `chunk_words` validates `0 <= overlap < chunk_size`, splits on whitespace,
+   steps by `chunk_size - overlap`, and stops when `start + chunk_size >= len(words)`.
+2. `reciprocal_rank_fusion` loops with `enumerate(doc_list, start=1)`, sums
+   `1.0 / (k + rank)` via `scores.get(doc_id, 0.0)`, and sorts by `(-score, doc_id)`.
 
 How to solve:
 1. Replace `raise NotImplementedError(...)` in `chunk_words` and

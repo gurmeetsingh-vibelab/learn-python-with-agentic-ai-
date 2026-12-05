@@ -1,4 +1,23 @@
-"""Module 07 Project: Decoupled Ops Agent over MCP with State Graph & HITL Gate."""
+"""Module 07 Project: Decoupled Ops Agent over MCP with State Graph & HITL Gate.
+
+WHAT WE ARE BUILDING:
+  A capstone Ops Agent combining all three Module 07 patterns:
+  1. `OpsMCPServer` & `MCPClient`: JSON-RPC 2.0 tool server/client boundary.
+  2. `OpsCheckpointDB`: Durable SQLite state persistence for pause/resume.
+  3. `OpsGraphAgent`: Bounded cyclic remediation (`execute_fix <-> verify`)
+     with an idempotent Human-in-the-Loop (HITL) approval gate.
+
+WHY IT MATTERS:
+  Separates low-risk read-only diagnosis from high-risk production writes,
+  survives process restarts between pause and approval, and recovers from
+  partial fixes via a bounded verification loop.
+
+HOW IT WORKS:
+  - `start_remediation()` runs `read_logs`/`read_metrics` via MCP and saves a
+    `"PAUSED_FOR_APPROVAL"` snapshot with `next_node="execute_fix"`.
+  - `resume_remediation()` enforces idempotency (`status == "PAUSED_FOR_APPROVAL"`),
+    handles rejection cleanly, or loops `execute_fix <-> verify` up to `max_steps`.
+"""
 
 import json
 import sqlite3
@@ -23,10 +42,12 @@ class OpsMCPServer:
         self._tools: dict[str, MCPTool] = {}
 
     def tool(self, name: str, risk: str = "low") -> Callable:
+        """Decorator factory registering `fn` under `name` with a risk tier."""
         def decorator(fn: Callable[..., str]) -> Callable[..., str]:
+            # Extract docstring as MCP schema description; fall back to `name`.
             desc = (fn.__doc__ or "").strip() or name
             self._tools[name] = MCPTool(name=name, description=desc, risk=risk, fn=fn)
-            return fn
+            return fn  # Return original function so direct Python calls still work.
 
         return decorator
 
@@ -97,13 +118,17 @@ class OpsCheckpointDB:
             )
 
     def save(self, thread_id: str, status: str, next_node: str, state: dict[str, object]) -> None:
+        """Upsert the thread's status, next graph node, and JSON-serialized state."""
         with self._conn:
+            # `INSERT OR REPLACE` upserts by `thread_id` (PRIMARY KEY) using `?` placeholders.
             self._conn.execute(
                 "INSERT OR REPLACE INTO ops_threads (thread_id, status, next_node, state_json) VALUES (?, ?, ?, ?)",
                 (thread_id, status, next_node, json.dumps(state)),
             )
 
     def load(self, thread_id: str) -> tuple[str, str, dict[str, object]] | None:
+        """Load `(status, next_node, state)` for `thread_id`, or `None` if absent."""
+        # `(thread_id,)` requires a trailing comma for a 1-element tuple in Python.
         row = self._conn.execute(
             "SELECT status, next_node, state_json FROM ops_threads WHERE thread_id = ?",
             (thread_id,),
@@ -148,13 +173,16 @@ class OpsGraphAgent:
     ) -> dict[str, object]:
         """Resume a paused thread: reject cleanly or run cyclic execute <-> verify loop."""
         loaded = self._db.load(thread_id)
+        # Missing thread -> KeyError; wrong state (already resolved) -> RuntimeError.
         if loaded is None:
             raise KeyError(f"Unknown thread '{thread_id}'")
         status, next_node, state = loaded
+        # Idempotency guard: prevent duplicate approvals or resuming a rejected thread.
         if status != "PAUSED_FOR_APPROVAL":
             raise RuntimeError(f"Thread '{thread_id}' is not paused (status={status})")
 
         if not approved:
+            # Shallow-copy trace list before appending so earlier snapshots remain intact.
             state["trace"] = list(state["trace"]) + [f"rejected_by:{reviewer}"]  # type: ignore[arg-type]
             self._db.save(thread_id, "REJECTED", "END", state)
             return {"thread_id": thread_id, "status": "REJECTED", "state": state}
@@ -163,6 +191,7 @@ class OpsGraphAgent:
         current = next_node
         steps = 0
         while current != "END":
+            # Check recursion limit BEFORE executing the next node.
             if steps >= max_steps:
                 raise RuntimeError("Graph recursion limit reached")
             steps += 1

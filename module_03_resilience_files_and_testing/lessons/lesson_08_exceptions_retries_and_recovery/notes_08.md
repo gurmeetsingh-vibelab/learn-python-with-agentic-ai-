@@ -7,15 +7,17 @@
 | Term | Plain-English Explanation | Concrete Example |
 | :--- | :--- | :--- |
 | **Exception** | An error object Python creates and "throws" when something goes wrong at runtime (e.g., dividing by zero or bad input). | `10 / 0` raises `ZeroDivisionError` |
-| **Traceback** | The red multi-line error report Python prints when an exception is uncaught and stops your program. | `ValueError: invalid literal for int()` |
+| **Traceback** | The red multi-line error report Python prints when an exception goes uncaught and stops your program. | `ValueError: invalid literal for int()` |
 | **`try / except`** | Python's error-catching block: run risky code under `try:`, and recover safely under `except:` instead of crashing. | `try: int(s) except ValueError: return None` |
-| **`as exc`** | Stores the caught exception object inside variable `exc` so you can read or log its error message (`str(exc)`). | `except TimeoutError as exc: print(exc)` |
+| **`as exc`** | Stores the caught exception object inside variable `exc` so you can read its message (`str(exc)`) or type (`type(exc).__name__`). | `except TimeoutError as exc: print(exc)` |
 | **`else` (in `try`)** | Optional block that runs **only if** the `try:` block finished with zero exceptions. | `try: r = a / b except ZeroDivisionError: ... else: return r` |
 | **`finally` (in `try`)** | Optional cleanup block that runs **always**, whether `try` succeeded, failed, or hit `return`. | `finally: conn.close()` |
-| **`raise`** | Keyword used to trigger an exception on purpose when a rule is violated. | `raise TimeoutError("Metrics timed out")` |
-| **`int \| None` (Union Type)** | Type hint meaning a function returns either an `int` or `None` (`\|` reads as "or"). | `def safe_divide(...) -> float \| None:` |
+| **`raise`** | Keyword used to trigger an exception on purpose when a rule is violated or to simulate a failure in tests. | `raise TimeoutError("Metrics timed out")` |
+| **`float \| None` (Union Type)** | Type hint meaning a function returns either a `float` or `None` (`\|` reads as "or"). | `def safe_divide(...) -> float \| None:` |
 | **`Callable[[], str]`** | Type hint from `typing` for a function that takes **zero** arguments (`[]`) and returns a `str`. | `def retry(tool_fn: Callable[[], str]):` |
+| **`tuple[bool, str]`** | Type hint for a fixed 2-item pair: a `bool` success flag followed by a `str` message. | `return (True, "recovered")` |
 | **`nonlocal`** | Keyword inside a nested function allowing it to modify a variable belonging to its outer enclosing function. | `nonlocal call_count; call_count += 1` |
+| **`isinstance(x, bool)`** | Safely checks whether `x` is a boolean (`True`/`False`) before calling `int(x)`, avoiding Python's `int(True) == 1` trap. | `if isinstance(raw_value, bool): return None` |
 | **`_` (Throwaway Variable)** | Convention meaning *"repeat the loop, I don't need the counter value."* | `for _ in range(3):` |
 | **Transient Error** | A temporary failure (network blip, `TimeoutError`, HTTP `429`/`503`) that may succeed if retried. | Retry up to `max_attempts` |
 | **Permanent Error** | A failure that retrying won't fix (`PermissionError`, `ValueError`, HTTP `401`/`404`)—fail fast instead of wasting retries! | `except PermissionError: return "TOOL_DENIED"` |
@@ -23,18 +25,20 @@
 
 ---
 
-## Part 1: Core Python — Every Concept & Syntax Used in Lesson 08
+## Part 1: Core Python — Exceptions, `try/except/else/finally`, `nonlocal` & Typing
 
 ### 1.1 Built-in Exception Types You Meet Constantly
-When Python hits an error at runtime, it raises a specific exception class:
-- `ZeroDivisionError`: `10 / 0`
+When Python encounters an error while running your code, it stops normal execution and raises a specific exception object describing *what* went wrong:
+- `ZeroDivisionError`: dividing by zero (`10 / 0`)
 - `ValueError`: right type, invalid value (`int("abc")`)
 - `TypeError`: wrong type completely (`int(None)`, `"5" + 1`)
 - `KeyError`: missing dictionary key (`{"a": 1}["b"]`)
-- `FileNotFoundError`: opening a file that doesn't exist
+- `FileNotFoundError`: opening a file that does not exist
 - `TimeoutError` / `PermissionError` / `RuntimeError`: network timeout, access denied, or general runtime failure.
 
 ### 1.2 The Full `try / except / else / finally` Block
+Python lets you wrap risky code in a `try` block and decide exactly how to handle each outcome:
+
 ```python
 def safe_divide(a: float, b: float) -> float | None:
     try:
@@ -44,12 +48,14 @@ def safe_divide(a: float, b: float) -> float | None:
     else:                         # 3. Runs ONLY when `try` succeeded with NO error
         return result
 ```
-And if you need cleanup code that runs **no matter what** (even after `return` or an exception), add `finally:`:
+Notice why **`else:`** is helpful: it separates *"code that might raise `ZeroDivisionError`"* from *"code that should only run if division succeeded"*, keeping your `try:` block small and readable.
+
+When you also need guaranteed cleanup (closing a file, socket, or database connection) **no matter what happened**—even if an exception occurred or `return` ran—add **`finally:`**:
 ```python
 try:
     data = read_socket()
 finally:
-    close_socket()   # Guaranteed to run!
+    close_socket()   # Guaranteed to run whether `read_socket()` succeeds or crashes!
 ```
 
 ### 1.3 Catching Multiple Exception Types & Reading `as exc`
@@ -60,95 +66,131 @@ finally:
   except (ValueError, TypeError):
       return None
   ```
-- **Multiple separate `except` blocks (Order matters!):** Put specific exceptions (`TimeoutError`, `PermissionError`) **before** a broad `except Exception as exc:`. If `except Exception:` came first, it would catch *everything* and your `PermissionError` block would never run!
-- **Capturing the message with `as exc`:**
+- **Multiple separate `except` blocks (Order matters!):** Put specific exceptions (`TimeoutError`, `PermissionError`) **before** a broad `except Exception as exc:`. Python checks `except` clauses from top to bottom and stops at the first match—so if `except Exception:` came first, your `PermissionError` handler would never run!
+- **Capturing the exception object with `as exc`:**
   ```python
   except TimeoutError as exc:
       last_error = str(exc)   # Extracts e.g. "Metrics gateway timed out"
   ```
 
 ### 1.4 Raising Exceptions (`raise`) & Custom Exception Classes
-You trigger an exception intentionally with `raise`:
+You can trigger an exception intentionally with **`raise`**:
 ```python
 raise TimeoutError("Metrics gateway timed out")
 ```
-You can also create your own descriptive exception by subclassing `Exception` or a built-in error:
+You can also define your own descriptive exception by subclassing `Exception` or a built-in error:
 ```python
 class SandboxSecurityError(PermissionError):
     """Raised when a tool tries to escape the workspace folder."""
 ```
-Because `SandboxSecurityError` inherits from `PermissionError`, any code catching `PermissionError` catches it too!
+Because `SandboxSecurityError` inherits from `PermissionError`, any handler catching `PermissionError` catches `SandboxSecurityError` automatically!
 
-### 1.5 Nested Functions & `nonlocal` (Seen in `example_08.py` & `exercise_08.py`!)
-Look at lines 48–55 of `example_08.py`:
+### 1.5 Nested Functions & `nonlocal`
+In tests and demos, we often define a small helper function inside `main()` or `run_checks()` that counts how many times it has been called:
 ```python
 def main() -> None:
     call_count = 0                    # Lives in main()'s local scope
 
     def flaky_metrics_api() -> str:   # Nested helper function defined inside main()
-        nonlocal call_count           # Without this, `call_count += 1` crashes with UnboundLocalError!
+        nonlocal call_count           # Required to reassign outer `call_count`!
         call_count += 1
         ...
 ```
 Why does Python require **`nonlocal call_count`**?
-- Reading an outer variable inside a nested function works automatically.
-- **Reassigning** it (`call_count += 1` is `call_count = call_count + 1`) makes Python treat `call_count` as a brand-new local variable inside `flaky_metrics_api()`—so reading the right-hand `call_count` before it has a value raises `UnboundLocalError`!
-- Writing `nonlocal call_count` tells Python: *"Update the `call_count` variable from the enclosing `main()` function."*
+- **Reading** an outer variable inside a nested function works automatically.
+- **Reassigning** it (`call_count += 1` is shorthand for `call_count = call_count + 1`) makes Python assume `call_count` is a brand-new local variable inside `flaky_metrics_api()`—so reading the right-hand `call_count` before it has a value raises `UnboundLocalError`!
+- Writing `nonlocal call_count` tells Python: *"Do not create a new local variable; update the `call_count` from the enclosing function."*
 
 ### 1.6 Decoding `float | None`, `Callable[[], str]`, `for _ in ...` & `bool` as `int`
-- **`float | None`**: Union type meaning *"returns a `float` OR `None`"* (`|` means "or").
-- **`Callable[[], str]`**: Type hint for a function taking **zero arguments (`[]`)** and returning a **`str`** (such as `flaky_metrics_api()`).
+- **`float | None`**: A union type hint meaning *"returns a `float` OR `None`"* (`|` reads as "or").
+- **`Callable[[], str]`**: A type hint from `typing` for a function that takes **zero arguments (`[]`)** and returns a **`str`** (such as `flaky_metrics_api`). If it took `(int, str)` and returned `bool`, it would be `Callable[[int, str], bool]`.
 - **`for _ in range(max_attempts):`**: Uses `_` as a throwaway loop variable when you only care about repeating `max_attempts` times.
-- **The `int(True) == 1` Python trap:** In Python, `bool` is a subclass of `int` (`int(True)` -> `1`, `int(False)` -> `0`)! Always check `if isinstance(raw_value, bool): return None` before calling `int(raw_value)` when validating numbers.
+- **The `int(True) == 1` Python trap:** In Python, `bool` is a subclass of `int` (`int(True)` returns `1`, `int(False)` returns `0`)! Always check `if isinstance(raw_value, bool): return None` before calling `int(raw_value)` when validating numbers.
 
 ---
 
-## Part 2: Agentic AI Concepts Explained Simply
+## Part 2: Agentic AI Concepts Explained Simply (With Examples & Output)
 
 ### 2.1 Why Resilient Agents Distinguish Transient vs. Permanent Errors
-External APIs fail in production all the time. A well-engineered agent classifies failures into two buckets:
-1. **Transient (`TimeoutError`, `429`, `503`):** Retry up to `max_attempts` (in production, add short exponential backoff delays like `0.2s -> 0.4s -> 0.8s`).
-2. **Permanent (`PermissionError`, `ValueError`, `401`):** Do **not** waste time retrying—return `"TOOL_DENIED: ..."` immediately.
+External APIs, databases, and LLM endpoints fail in production all the time. A well-engineered agent classifies tool failures into two buckets:
+1. **Transient errors (`TimeoutError`, HTTP `429` Rate Limit, HTTP `503` Unavailable):** Temporary blips that often succeed on a retry up to `max_attempts` (in production, with short backoff delays like `0.2s -> 0.4s -> 0.8s`).
+2. **Permanent errors (`PermissionError`, `ValueError`, HTTP `401`/`404`):** Retrying will *never* grant missing permissions or fix bad input—fail fast immediately and save time and quota!
 
-### 2.2 Converting Crashes into Structured Observations
-Never let a tool exception crash the entire agent session! Instead, return a clean string observation like `"TOOL_ERROR: Failed after 2 attempts (Upstream unreachable)"`. On the next Think step, the LLM sees that failure, tries an alternative tool, or reports the outage honestly to the user.
+Never let a tool exception crash the entire agent session. Instead, convert failures into clear **error observation strings** (`"TOOL_ERROR: ..."` or `"TOOL_DENIED: ..."`). On the next Think step, the LLM reads that observation, chooses an alternate tool, or reports the issue honestly.
+
+### 2.2 Example 1: Self-Healing Tool Wrapper (Retrying Transient `TimeoutError`)
+Watch how `call_tool_with_retry` recovers when a flaky API fails twice with `TimeoutError` and succeeds on attempt 3:
+
+```python
+from typing import Callable
+
+def call_tool_with_retry(tool_fn: Callable[[], str], max_attempts: int = 3) -> str:
+    last_error = ""
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return f"OK (attempt {attempt}): {tool_fn()}"
+        except TimeoutError as exc:
+            last_error = str(exc)
+            print(f"  [Attempt {attempt}/{max_attempts}] TimeoutError -> retrying...")
+        except PermissionError as exc:
+            return f"TOOL_DENIED: {exc}"
+    return f"TOOL_ERROR: Failed after {max_attempts} attempts ({last_error})"
+
+calls = 0
+def flaky_api() -> str:
+    global calls
+    calls += 1
+    if calls < 3:
+        raise TimeoutError("Metrics gateway timed out")
+    return "cpu=42%, error_rate=0.1%"
+
+print(call_tool_with_retry(flaky_api, max_attempts=3))
+```
+**Output:**
+```text
+  [Attempt 1/3] TimeoutError -> retrying...
+  [Attempt 2/3] TimeoutError -> retrying...
+OK (attempt 3): cpu=42%, error_rate=0.1%
+```
+
+### 2.3 Example 2: Failing Fast on Permanent Errors vs. Exhausting Retries
+Notice how `PermissionError` stops immediately on Attempt 1 (`TOOL_DENIED`), whereas a persistent `TimeoutError` exhausts `max_attempts` cleanly without crashing:
+
+```python
+from typing import Callable
+
+def call_tool_with_retry(tool_fn: Callable[[], str], max_attempts: int = 3) -> str:
+    last_error = ""
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return f"OK (attempt {attempt}): {tool_fn()}"
+        except TimeoutError as exc:
+            last_error = str(exc)
+        except PermissionError as exc:
+            return f"TOOL_DENIED: {exc}"
+    return f"TOOL_ERROR: Failed after {max_attempts} attempts ({last_error})"
+
+def down_api() -> str:
+    raise TimeoutError("Upstream unreachable")
+
+def forbidden_api() -> str:
+    raise PermissionError("Missing admin scope")
+
+print(call_tool_with_retry(down_api, max_attempts=2))
+print(call_tool_with_retry(forbidden_api, max_attempts=3))
+```
+**Output:**
+```text
+TOOL_ERROR: Failed after 2 attempts (Upstream unreachable)
+TOOL_DENIED: Missing admin scope
+```
 
 ---
 
-## Part 3: Line-by-Line Walkthrough of `example_08.py`
+## Practice: Run the Example & Exercise
 
-Open [example_08.py](example_08.py) and trace every case:
+All step-by-step code explanations, syntax notes, and worked examples are documented directly inside the Python files:
 
-1. **Part A (`Simple Try / Except Basics`, Lines 40–42):**
-   - `safe_divide(10, 2)` -> `try` succeeds -> `else:` returns `5.0`.
-   - `safe_divide(10, 0)` -> `ZeroDivisionError` caught -> returns `None`.
-2. **Part B (`Agent Tool Retry & Recovery`, Lines 47–65):**
-   - **`flaky_metrics_api` (`max_attempts=3`):**
-     - Attempt 1: `call_count` becomes `1 < 3` -> raises `TimeoutError` -> caught, prints retry message.
-     - Attempt 2: `call_count` becomes `2 < 3` -> raises `TimeoutError` -> caught, prints retry message.
-     - Attempt 3: `call_count` becomes `3` -> returns `"cpu=42%, error_rate=0.1%"` -> wrapper returns `"OK (attempt 3): cpu=42%, error_rate=0.1%"`.
-   - **`always_failing_api` (`max_attempts=2`):** Fails twice with `TimeoutError`, loop finishes, returns `"TOOL_ERROR: Failed after 2 attempts (Upstream unreachable)"`.
-   - **`forbidden_api` (`max_attempts=3`):** Raises `PermissionError` on Attempt 1 -> caught immediately -> returns `"TOOL_DENIED: Missing admin scope"` without wasting Attempts 2 and 3!
-
----
-
-## Part 4: Step-by-Step Guide for `exercise_08.py`
-
-Open [exercise_08.py](exercise_08.py) and implement both functions:
-
-### Task 1: `safe_parse_positive_int(raw_value: object) -> int | None`
-1. Reject booleans explicitly: `if isinstance(raw_value, bool): return None`.
-2. Try converting `val = int(raw_value)` inside `try / except (ValueError, TypeError): return None` (`TypeError` catches `None`, `ValueError` catches `"abc"`).
-3. Check `if val <= 0: return None`, else `return val`.
-
-### Task 2: `retry_operation(operation: Callable[[], str], max_attempts: int) -> tuple[bool, str]`
-1. Initialize `last_error = ""`.
-2. Loop `for _ in range(max_attempts):`:
-   - Inside `try:`: call `result = operation()` and `return (True, result)` right away.
-   - Inside `except Exception as exc:`: save `last_error = str(exc)`.
-3. After the loop ends without success, `return (False, f"FAILED after {max_attempts} attempts: {last_error}")`.
-
-Run both files:
 ```bash
 python module_03_resilience_files_and_testing/lessons/lesson_08_exceptions_retries_and_recovery/example_08.py
 python module_03_resilience_files_and_testing/lessons/lesson_08_exceptions_retries_and_recovery/exercise_08.py

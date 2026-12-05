@@ -16,23 +16,28 @@
 | **`INSERT OR REPLACE`** | SQLite upsert command: inserts a new row, or deletes and replaces any existing row with the same `PRIMARY KEY`. | `INSERT OR REPLACE INTO kv_memory VALUES (?, ?, ?)` |
 | **`ORDER BY ... DESC LIMIT 1`** | Sorts matching rows from highest to lowest (`DESC`) and keeps only the single top row (`LIMIT 1`). | `SELECT step FROM checkpoints WHERE thread_id = ? ORDER BY step DESC LIMIT 1` |
 | **`.fetchone()`** | Reads the next single result row from a `SELECT` query as a Python `tuple`, or returns `None` if no row matched. | `row = conn.execute(...).fetchone()` |
+| **`is None` Check** | Standard Python identity check to test whether a function returned `None` (no row found) before indexing into `row[0]`. | `if row is None: return None` |
 | **`json.dumps()` / `json.loads()`** | Converts a Python `dict`/`list` into a JSON `str` for SQLite `TEXT` storage, and parses that JSON `str` back into Python objects. | `s = json.dumps({"step": 1})`<br>`d = json.loads(s)` |
 | **`Path` & `TemporaryDirectory()`** | `pathlib.Path` joins file paths cleanly with `/`; `tempfile.TemporaryDirectory()` creates an isolated folder that deletes itself when the `with` block exits. | `with tempfile.TemporaryDirectory() as tmp:`<br>`    db = Path(tmp) / "memory.db"` |
 | **`dict[str, object]` & `\| None`** | Type hints: `dict[str, object]` maps `str` keys to any values; `T \| None` (union) means the function returns either `T` or `None`. | `def load_latest(...) -> tuple[int, dict[str, object]] \| None:` |
 | **`self._conn`** | Instance attribute storing the open DB connection; the leading underscore `_` signals "internal to this class—call `.close()`, don't touch directly." | `self._conn = sqlite3.connect(db_path)` |
+| **Tuple Unpacking** | Assigns each element of a returned `tuple` directly to separate variables in one readable statement. | `step, state = latest` |
+| **`if __name__ == "__main__":`** | Guard that runs `main()` or `run_checks()` only when the file is executed directly, not when imported as a module. | `if __name__ == "__main__": main()` |
 
 ---
 
 ## Part 1: Core Python — Every Concept & Syntax Used in Lesson 16
 
 ### 1.1 RAM vs. Disk Persistence (Why Python Variables Vanish)
-Every `list`, `dict`, and class instance you build in Python lives in **RAM (Random Access Memory)**. The instant your script exits, crashes, or restarts, RAM is wiped clean.
-Python includes the built-in **`sqlite3`** module in the standard library—no external database server to install or run:
-- Pass a file path (e.g., `Path("agent_checkpoints.db")`) to save tables permanently on **disk**.
-- Pass `":memory:"` to run an ephemeral database in **RAM** (ideal for quick demos and fast unit tests).
+Think of a Python script like a whiteboard in a classroom. Every `list`, `dict`, and class instance you build in Python lives in **RAM (Random Access Memory)**. The instant your script exits, crashes, or restarts, the whiteboard is wiped clean.
 
-### 1.2 Opening Connections, Creating Tables & `with conn:` vs `conn.close()`
-Look closely at the difference between a **transaction** and a **connection**:
+To remember information across restarts, we need **disk persistence**. Python includes the built-in **`sqlite3`** module right in the standard library—meaning there is no external database server to install, configure, or keep running:
+- Pass a file path (for example, `Path("agent_checkpoints.db")`) to save tables permanently on **disk**.
+- Pass the special string `":memory:"` to run a fast, temporary database purely in **RAM** (ideal for quick demos and isolated unit tests).
+
+### 1.2 Opening Connections, Transactions (`with conn:`), and Closing (`conn.close()`)
+Students often assume `with sqlite3.connect(...) as conn:` works just like `with open("file.txt") as f:`. It does **not**! Let's trace every line of a SQLite lifecycle so you see the exact difference between a **transaction** and a **connection**:
+
 ```python
 import sqlite3
 
@@ -46,12 +51,17 @@ with mem:                          # 2. Begin transaction (auto-commit on exit, 
 row = mem.execute("SELECT id, title FROM notes").fetchone()
 print(row)                         # (1, 'Learn SQLite')
 
-mem.close()                        # 3. Actually close the connection and release locks
+mem.close()                        # 3. Actually close the connection and release OS locks
 ```
-Why does this matter? Unlike `with open("file.txt") as f:`, which closes the file at the end of the `with` block, **`with conn:` only manages the SQL transaction**—it commits your changes (or rolls them back if an exception happens) and leaves the connection open. Always call `conn.close()` explicitly when finished, especially on Windows where an open `.db` handle causes `PermissionError` when `tempfile.TemporaryDirectory()` tries to clean up!
 
-### 1.3 SQL Schema Clauses: `IF NOT EXISTS`, `NOT NULL`, and `PRIMARY KEY`
-When building a durable store, your `__init__` runs every time the program starts—including restarts when the database file already exists:
+Why does this distinction matter so much?
+- **`with mem:`** only manages the **SQL transaction**. If everything inside the `with` block succeeds, SQLite automatically **commits** (saves) your changes to the database. If an exception is raised inside the `with` block, SQLite automatically **rolls back** so half-finished writes never corrupt your table.
+- **After `with mem:` exits, the connection is still open.** That's why we can still run `mem.execute("SELECT ...")` on the next line.
+- **`mem.close()`** is what actually closes the database handle and releases the operating system file lock. On Windows in particular, forgetting `conn.close()` before `tempfile.TemporaryDirectory()` exits causes a `PermissionError` because Windows refuses to delete a `.db` file that is still open.
+
+### 1.3 SQL Schema Clauses: `CREATE TABLE IF NOT EXISTS`, `NOT NULL`, and `PRIMARY KEY`
+When building a durable store, your `__init__` method runs every time your program starts—including restarts when the database file already exists with valuable rows inside:
+
 ```sql
 CREATE TABLE IF NOT EXISTS checkpoints (
     thread_id TEXT NOT NULL,
@@ -60,61 +70,73 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     PRIMARY KEY (thread_id, step)
 )
 ```
-Let's unpack every piece:
-- **`IF NOT EXISTS`**: Tells SQLite *"Create this table on the first run; on later runs, leave the existing table and its saved rows untouched."*
+
+Let's unpack every SQL keyword here:
+- **`IF NOT EXISTS`**: Tells SQLite *"Create this table on the very first run; on later runs, leave the existing table and all its saved rows untouched."* Without this, your second run would crash with `OperationalError: table checkpoints already exists`.
 - **`TEXT` and `INTEGER`**: SQLite column types for strings and whole numbers.
-- **`NOT NULL`**: Guarantees no row can leave that column empty.
+- **`NOT NULL`**: A safety constraint forbidding empty `NULL` values so every saved row is guaranteed to have a `thread_id`, `step`, and `state_json`.
 - **Single vs. Composite `PRIMARY KEY`**:
-  - `id INTEGER PRIMARY KEY` (used in Part A's `notes` table) tells SQLite to auto-assign `1, 2, 3...` whenever you omit `id` in `INSERT INTO notes (title) ...`.
-  - `PRIMARY KEY (thread_id, step)` is a **composite primary key** across two columns. Neither `thread_id` nor `step` has to be unique on its own (`"ticket-901"` can have steps `1`, `2`, `3`; `"ticket-902"` can also have step `1`), **but their pair `(thread_id, step)` must be unique**.
+  - `id INTEGER PRIMARY KEY` (like in `notes`) tells SQLite to auto-assign `1, 2, 3...` whenever you omit `id` in `INSERT INTO notes (title) ...`.
+  - `PRIMARY KEY (thread_id, step)` is a **composite primary key** across two columns. Neither `thread_id` nor `step` has to be unique by itself (`"ticket-901"` can have steps `1`, `2`, `3`; `"ticket-902"` can also have step `1`), **but the pair `(thread_id, step)` must be unique**.
 
 ### 1.4 Parameterized Queries (`?`) & The 1-Element Tuple `(x,)`
-**Never** format user or agent strings into SQL with f-strings (`f"... '{user_input}'"`). Always use `?` placeholders and pass values as a tuple in the second argument to `.execute(...)`:
+**Never** format user or agent strings into SQL with f-strings (`f"... '{user_input}'"`). If a string contains an apostrophe (`O'Reilly`) or malicious SQL (`' OR '1'='1`), f-string formatting breaks the query or opens a **SQL injection** vulnerability.
+
+Always use **`?` placeholders** and pass values as a `tuple` in the second argument to `.execute(...)`:
+
 ```python
-# DANGEROUS — SQL Injection bug! If thread_id is "' OR '1'='1", the query logic breaks:
+# DANGEROUS — SQL Injection bug!
 conn.execute(f"SELECT * FROM checkpoints WHERE thread_id = '{thread_id}'")
 
 # SAFE — SQLite binds `thread_id` strictly as a literal data value:
 conn.execute("SELECT * FROM checkpoints WHERE thread_id = ?", (thread_id,))
 ```
+
 **Crucial Python syntax rule — the trailing comma in `(thread_id,)`:**
-- `("ticket-901")` is **just a `str`** surrounded by grouping parentheses! Passing a `str` instead of a `tuple` to `.execute(sql, params)` makes SQLite treat each character (`'t'`, `'i'`, `'c'`, ...) as a separate parameter and raises `sqlite3.ProgrammingError: Incorrect number of bindings supplied`.
-- `("ticket-901",)` (with the comma!) is a **1-element `tuple`**, which `.execute()` requires.
+- `("ticket-901")` is **just a `str`** surrounded by grouping parentheses—identical to `"ticket-901"`. Passing a `str` instead of a `tuple` to `.execute(sql, params)` makes SQLite iterate over each character (`'t'`, `'i'`, `'c'`, ...) as a separate parameter and crash with `sqlite3.ProgrammingError: Incorrect number of bindings supplied`.
+- `("ticket-901",)` (with the trailing comma!) is a **1-element `tuple`**, which is what `.execute()` expects.
 
 ### 1.5 `INSERT OR REPLACE` (Idempotent Upserts)
-If an agent retries step 2 or updates a user's `user_tier` from `"enterprise"` to `"vip"`, a plain `INSERT` would crash with `IntegrityError: UNIQUE constraint failed` because the primary key already exists.
-SQLite's **`INSERT OR REPLACE`** handles both cases in one atomic statement:
+Suppose an agent retries step 2 after a network hiccup, or updates a user's `user_tier` from `"enterprise"` to `"vip"`. A plain `INSERT INTO ...` would crash with `sqlite3.IntegrityError: UNIQUE constraint failed` because that primary key already exists.
+
+SQLite's **`INSERT OR REPLACE`** (an "upsert") handles both cases in one clean statement:
+
 ```python
 self._conn.execute(
     "INSERT OR REPLACE INTO checkpoints (thread_id, step, state_json) VALUES (?, ?, ?)",
     (thread_id, step, json.dumps(state)),
 )
 ```
-- If `(thread_id, step)` is new -> **inserts** a new row.
-- If `(thread_id, step)` already exists -> **replaces** the old row cleanly.
+
+- If `(thread_id, step)` is new $\rightarrow$ SQLite **inserts** a new row.
+- If `(thread_id, step)` already exists $\rightarrow$ SQLite **deletes the old row and inserts the new one** atomically.
 
 ### 1.6 Querying the Latest Row (`ORDER BY ... DESC LIMIT 1` & `.fetchone()`)
+To resume an agent from where it left off, we ask SQLite for the highest `step` belonging to a given `thread_id`:
+
 ```python
 row = self._conn.execute(
     "SELECT step, state_json FROM checkpoints WHERE thread_id = ? ORDER BY step DESC LIMIT 1",
     (thread_id,),
 ).fetchone()
 ```
-- **`WHERE thread_id = ?`**: Filters rows to one specific conversation/workflow thread.
+
+Let's read each piece from left to right:
+- **`WHERE thread_id = ?`**: Filters rows to one specific conversation or workflow thread.
 - **`ORDER BY step DESC`**: Sorts matching rows from largest `step` down to smallest (`ASC` would sort smallest-first).
 - **`LIMIT 1`**: Stops after returning the single top row (the newest checkpoint).
-- **`.fetchone()`**: Returns a `tuple` matching the `SELECT` columns—here `(2, '{"status": ...}')`—or **`None`** if no row exists for that `thread_id`.
-- **`if row is None: return None`**: Uses `is None` (standard Python identity check for `None`) so callers get `None` instead of crashing on `row[0]`.
+- **`.fetchone()`**: Reads that single row as a Python `tuple` matching the `SELECT` columns—here `(2, '{"status": ...}')`—or returns **`None`** if no row exists for that `thread_id`.
+- **`if row is None: return None`**: Always check `is None` before writing `row[0]`, otherwise missing threads would raise `TypeError: 'NoneType' object is not subscriptable`.
 
-### 1.7 Serializing Python State with `json.dumps` & `json.loads`
-SQLite tables store flat scalar values (`TEXT`, `INTEGER`, `REAL`), not nested Python dictionaries or lists. The standard pattern is:
-1. **Before saving:** `json.dumps(state)` turns `{"status": "triaged", "observations": ["tier=enterprise"]}` into a JSON `str`.
-2. **After loading:** `json.loads(row[1])` parses that JSON `str` back into a Python `dict`, and `dict(...)` ensures the return type matches `dict[str, object]`.
+### 1.7 Serializing Python State with `json.dumps()` & `json.loads()`
+SQLite tables store flat scalar types (`TEXT`, `INTEGER`, `REAL`), not nested Python dictionaries or lists. The standard pattern is:
+1. **Before saving:** `json.dumps(state)` converts a Python `dict` like `{"status": "triaged", "observations": ["tier=enterprise"]}` into a JSON `str`.
+2. **After loading:** `json.loads(row[1])` parses that JSON `str` back into a Python `dict`, and `dict(...)` ensures the returned object is a `dict[str, object]`.
 
-### 1.8 Type Hints & Class Syntax Used in Lesson 16
-- **`class CheckpointStore:`**: Groups the database connection (`self._conn`) and its operations (`save`, `load_latest`, `close`) into one reusable object.
-- **`def __init__(self, db_path: Path) -> None:`**: Constructor method called when you run `CheckpointStore(db_file)`. `self` refers to the specific instance (`store1` or `store2`). `-> None` means constructors do not return a value.
-- **`state: dict[str, object]`**: Tells readers and type-checkers that `state` is a dictionary with `str` keys and arbitrary Python values (`object` is the base type of everything in Python).
+### 1.8 Type Hints, Classes & `pathlib.Path`
+- **`class CheckpointStore:`**: Bundles the database connection (`self._conn`) and its operations (`save`, `load_latest`, `close`) into one reusable object.
+- **`self._conn`**: The leading underscore `_` is a Python convention meaning *"internal attribute—call `.close()` instead of mutating `_conn` from outside."*
+- **`state: dict[str, object]`**: Type hint meaning a dictionary with `str` keys and arbitrary Python values (`object` is the base type of everything in Python).
 - **`-> tuple[int, dict[str, object]] | None`**: A **union return type** using `|`: returns either a 2-tuple `(step, state_dict)` or `None`.
 - **`Path(tmp) / "agent_checkpoints.db"`**: `pathlib.Path` overrides the `/` operator to join directory and file names safely across Windows (`\`) and Linux/macOS (`/`).
 
@@ -123,74 +145,121 @@ SQLite tables store flat scalar values (`TEXT`, `INTEGER`, `REAL`), not nested P
 ## Part 2: Agentic AI Concepts Explained Simply
 
 ### 2.1 Why Durable Checkpoints Matter in Production Agents
-Without persistence, an AI agent's working memory evaporates the moment a Python process exits. Real-world enterprise agents need SQLite (or Postgres) checkpoints for three reasons:
-1. **Multi-turn continuity across sessions:** A user asks a question on Monday, closes their laptop, and replies on Wednesday with the same `thread_id`. Reloading the latest checkpoint restores the full context immediately.
+Without persistence, an AI agent's working memory evaporates the moment a Python process exits. Real-world enterprise agents rely on SQLite (or Postgres) checkpoints for three critical capabilities:
+1. **Multi-turn continuity across sessions:** A user starts a support ticket on Monday, closes their laptop, and replies on Wednesday with the same `thread_id`. Reloading the latest checkpoint restores the full context immediately.
 2. **Crash recovery without redoing expensive LLM/API calls:** If step 4 of a 5-step research workflow hits a network outage, restarting from checkpoint `step=3` skips repeating steps 1–3.
-3. **Human-in-the-Loop (HITL) pause and resume:** When an agent needs manager approval before issuing a `$49` refund, it saves `{"status": "awaiting_approval", ...}` to SQLite and **exits RAM completely**. Hours later, when the manager clicks Approve, a fresh worker process loads the checkpoint from disk and continues from step 2.
+3. **Human-in-the-Loop (HITL) pause and resume:** When an agent needs manager approval before issuing a `$49` refund, it saves `{"status": "awaiting_approval", ...}` to SQLite and **exits RAM completely**. Hours later, when the manager clicks Approve, a fresh worker process loads the checkpoint from disk and continues from step 3.
 
-### 2.2 The `CheckpointStore` Pattern (How Frameworks Like LangGraph Work)
-Production frameworks such as **LangGraph** (`SqliteSaver`) use the exact architecture you build in `example_16.py`:
-- Every workflow has a **`thread_id`** (e.g., `"ticket-901"`) and an incrementing **`step`** counter (`1, 2, 3...`).
-- After each agent node finishes, the runtime calls `save(thread_id, step, state)` using `json.dumps(state)` and `INSERT OR REPLACE`.
-- Keeping every `step` in `(thread_id, step)` gives you both **latest-state resume** (`ORDER BY step DESC LIMIT 1`) and **time-travel debugging** (inspecting what the agent believed at `step=1` before step `2` ran).
+### 2.2 Example 1: Human-in-the-Loop (HITL) Pause & Resume Across Restarts
+Here is how a real agent pauses for human approval, shuts down completely, and resumes in a brand-new process:
 
----
+```python
+import json, sqlite3, tempfile
+from pathlib import Path
 
-## Part 3: Line-by-Line Walkthrough of `example_16.py`
+class CheckpointStore:
+    def __init__(self, db_path: Path) -> None:
+        self._conn = sqlite3.connect(db_path)
+        with self._conn:
+            self._conn.execute("""
+                CREATE TABLE IF NOT EXISTS checkpoints (
+                    thread_id TEXT NOT NULL,
+                    step INTEGER NOT NULL,
+                    state_json TEXT NOT NULL,
+                    PRIMARY KEY (thread_id, step)
+                )
+            """)
 
-Open [example_16.py](example_16.py) and trace how both parts execute:
+    def save(self, thread_id: str, step: int, state: dict[str, object]) -> None:
+        with self._conn:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO checkpoints (thread_id, step, state_json) VALUES (?, ?, ?)",
+                (thread_id, step, json.dumps(state)),
+            )
 
-1. **Lines 13–16 (Imports):** Brings in `json` (dict <-> JSON text), `sqlite3` (database engine), `tempfile` (auto-cleaned temp directory), and `Path` (OS-safe file paths).
-2. **Lines 19–46 (`CheckpointStore.__init__`):**
-   - Line 30 opens `sqlite3.connect(db_path)` and stores the handle in `self._conn`.
-   - Lines 34–44 enter `with self._conn:` and run `CREATE TABLE IF NOT EXISTS checkpoints (...)` with composite `PRIMARY KEY (thread_id, step)`.
-3. **Lines 48–61 (`CheckpointStore.save`):**
-   - Converts `state` to a JSON string via `json.dumps(state)` (line 60) and runs `INSERT OR REPLACE INTO checkpoints ... VALUES (?, ?, ?)` inside `with self._conn:` so the write commits atomically.
-4. **Lines 63–79 (`CheckpointStore.load_latest`):**
-   - Executes `SELECT step, state_json FROM checkpoints WHERE thread_id = ? ORDER BY step DESC LIMIT 1` with 1-item tuple `(thread_id,)` and chains `.fetchone()` (lines 72–75).
-   - Lines 76–77 return `None` early if no checkpoint exists for that `thread_id`.
-   - Line 79 unpacks `row[0]` as `int` and `row[1]` through `dict(json.loads(row[1]))`.
-5. **Lines 81–83 (`CheckpointStore.close`):** Calls `self._conn.close()` to release the file lock.
-6. **Lines 91–102 (`Part A — Simple SQLite Basics`):**
-   - Connects to `":memory:"`, creates `notes (id INTEGER PRIMARY KEY, title TEXT)`, inserts `("Learn SQLite",)` (1-item tuple!), prints `Fetched row: (1, 'Learn SQLite')`, and calls `mem.close()`.
-7. **Lines 107–125 (`Part B — Durable Agent Checkpoints`):**
-   - Line 109 creates a temporary directory `tmp`; line 111 builds `db_file = Path(tmp) / "agent_checkpoints.db"`.
-   - Lines 114–118 simulate **Process 1**: `store1` saves `step=1` (`"triaged"`) and `step=2` (`"awaiting_approval"`), then closes `store1`.
-   - Lines 121–125 simulate **Process 2**: `store2` opens the same `db_file`, calls `load_latest("ticket-901")`, closes `store2`, and prints `(2, {'status': 'awaiting_approval', 'observations': ['tier=enterprise', 'refund=49']})`.
+    def load_latest(self, thread_id: str) -> tuple[int, dict[str, object]] | None:
+        row = self._conn.execute(
+            "SELECT step, state_json FROM checkpoints WHERE thread_id = ? ORDER BY step DESC LIMIT 1",
+            (thread_id,),
+        ).fetchone()
+        return None if row is None else (int(row[0]), dict(json.loads(row[1])))
 
----
+    def close(self) -> None:
+        self._conn.close()
 
-## Part 4: Step-by-Step Guide for `exercise_16.py`
+with tempfile.TemporaryDirectory() as tmp:
+    db = Path(tmp) / "hitl.db"
+    worker1 = CheckpointStore(db)
+    worker1.save("refund-42", 1, {"status": "triaged", "amount": 49})
+    worker1.save("refund-42", 2, {"status": "awaiting_approval", "amount": 49})
+    worker1.close()  # Worker 1 exits RAM completely
 
-Open [exercise_16.py](exercise_16.py). You will implement `SQLiteMemoryStore`, which stores per-thread key-value pairs (`(thread_id, key) -> value`) on disk.
-
-1. **`__init__(self, db_path: Path) -> None`**
-   - Open the connection: `self._conn = sqlite3.connect(db_path)`.
-   - Inside `with self._conn:`, call `self._conn.execute(...)` to run:
-     ```sql
-     CREATE TABLE IF NOT EXISTS kv_memory (
-         thread_id TEXT NOT NULL,
-         key TEXT NOT NULL,
-         value TEXT NOT NULL,
-         PRIMARY KEY (thread_id, key)
-     )
-     ```
-2. **`put(self, thread_id: str, key: str, value: str) -> None`**
-   - Inside `with self._conn:`, execute `"INSERT OR REPLACE INTO kv_memory (thread_id, key, value) VALUES (?, ?, ?)"` with `(thread_id, key, value)`.
-   - Why `INSERT OR REPLACE`? `run_checks()` calls `s1.put("t1", "user_tier", "enterprise")` followed by `s1.put("t1", "user_tier", "vip")`—it must overwrite cleanly!
-3. **`get(self, thread_id: str, key: str) -> str | None`**
-   - Run `row = self._conn.execute("SELECT value FROM kv_memory WHERE thread_id = ? AND key = ?", (thread_id, key)).fetchone()`.
-   - Return `None` if `row is None`, otherwise `str(row[0])`.
-4. **`close(self) -> None`**
-   - Call `self._conn.close()`.
-5. **What `run_checks()` verifies:**
-   - Saves `"vip"` (overwriting `"enterprise"`) for `"t1"` and `"free"` for `"t2"`, closes `s1`, opens a fresh `s2` on the same `db` file, and asserts `"t1"` -> `"vip"`, `"t2"` -> `"free"`, and `"missing"` -> `None`.
-
-Run both files to check your work:
-```bash
-python module_06_persistence_and_hybrid_rag/lessons/lesson_16_sqlite_checkpointing_and_memory/example_16.py
-python module_06_persistence_and_hybrid_rag/lessons/lesson_16_sqlite_checkpointing_and_memory/exercise_16.py
+    # Hours later, Worker 2 starts fresh and loads from disk:
+    worker2 = CheckpointStore(db)
+    latest = worker2.load_latest("refund-42")
+    print("Resumed:", latest)
+    if latest is not None:
+        step, state = latest
+        state["status"] = "approved_and_refunded"
+        worker2.save("refund-42", step + 1, state)
+    print("After approval:", worker2.load_latest("refund-42"))
+    worker2.close()
 ```
+
+Output:
+```text
+Resumed: (2, {'status': 'awaiting_approval', 'amount': 49})
+After approval: (3, {'status': 'approved_and_refunded', 'amount': 49})
+```
+
+### 2.3 Example 2: Idempotent Step Retries & Time-Travel Audit
+Because `(thread_id, step)` is a composite primary key and we use `INSERT OR REPLACE`, an agent can safely **retry step 2** without duplicating rows or raising `IntegrityError`, while still keeping `step 1` intact for audit or time-travel debugging:
+
+```python
+import json, sqlite3
+
+conn = sqlite3.connect(":memory:")
+with conn:
+    conn.execute(
+        "CREATE TABLE checkpoints (thread_id TEXT NOT NULL, step INTEGER NOT NULL, state_json TEXT NOT NULL, PRIMARY KEY (thread_id, step))"
+    )
+    conn.execute("INSERT OR REPLACE INTO checkpoints VALUES (?, ?, ?)", ("t-10", 1, json.dumps({"phase": "plan"})))
+    conn.execute("INSERT OR REPLACE INTO checkpoints VALUES (?, ?, ?)", ("t-10", 2, json.dumps({"phase": "tool_retry_1"})))
+    conn.execute("INSERT OR REPLACE INTO checkpoints VALUES (?, ?, ?)", ("t-10", 2, json.dumps({"phase": "tool_succeeded"})))
+
+history = conn.execute(
+    "SELECT step, state_json FROM checkpoints WHERE thread_id = ? ORDER BY step ASC",
+    ("t-10",),
+).fetchall()
+for step, raw in history:
+    print(f"step={step}:", json.loads(raw))
+conn.close()
+```
+
+Output:
+```text
+step=1: {'phase': 'plan'}
+step=2: {'phase': 'tool_succeeded'}
+```
+
+Notice how frameworks like **LangGraph** (`SqliteSaver`) are built on this exact pattern: a `thread_id`, an incrementing `step`, JSON-serialized state, and `INSERT OR REPLACE`!
+
+---
+
+## Practice: Run the Example & Exercise
+
+1. **Run the complete worked example** (in-memory SQLite basics + disk-backed `CheckpointStore` restart simulation):
+   ```bash
+   python module_06_persistence_and_hybrid_rag/lessons/lesson_16_sqlite_checkpointing_and_memory/example_16.py
+   ```
+   Observe how Part A prints the fetched row from `:memory:` and Part B closes `store1`, reopens `store2` on the same `.db` file, and resumes `(2, {'status': 'awaiting_approval', ...})`.
+
+2. **Complete the exercise** in [exercise_16.py](exercise_16.py):
+   - Implement `SQLiteMemoryStore` (`__init__`, `put`, `get`, `close`) to persist per-thread `(thread_id, key) -> value` pairs using `CREATE TABLE IF NOT EXISTS`, `INSERT OR REPLACE`, parameterized `?` queries, `.fetchone()`, and `.close()`.
+   - Verify your solution with the built-in `assert` checks:
+     ```bash
+     python module_06_persistence_and_hybrid_rag/lessons/lesson_16_sqlite_checkpointing_and_memory/exercise_16.py
+     ```
 
 ---
 

@@ -10,7 +10,12 @@
 | **Key & Value** | The **key** is the unique label you search by; the **value** is the data stored under that label. | In `{"search_kb": fn}`, `"search_kb"` is the key and `fn` is the value. |
 | **`KeyError`** | The crash Python raises if you ask for `d["missing"]` when `"missing"` is not in the dictionary. | `{"a": 1}["b"]` -> `KeyError: 'b'` |
 | **`.get(key, default)`** | Safe dictionary lookup: returns the value if `key` exists, or `default` (instead of crashing) if it does not. | `prices.get("juice", 0.0)` -> `0.0` |
+| **`.items()`** | Dictionary method returning `(key, value)` pairs so a `for` loop can unpack both at once. | `for k, v in prices.items(): ...` |
 | **Set (`set`)** | An unordered collection that keeps **only unique items** (duplicates are erased automatically) and checks membership in instant `O(1)` time. | `set(["a", "a", "b"])` -> `{"a", "b"}` |
+| **`set()` vs. `{}`** | `{}` creates an **empty dictionary**; you must write `set()` to create an **empty set**. | `seen = set()` (empty set), `d = {}` (empty dict) |
+| **`.add(item)`** | Set method that inserts one unique item into a `set` in place (sets use `.add()`, whereas lists use `.append()`). | `seen_calls.add(("search_kb", "503"))` |
+| **`sorted(collection)`** | Built-in function that returns a brand-new alphabetically/numerically ordered **`list`** from any collection (essential for unordered sets). | `sorted({"rag", "agents"})` -> `['agents', 'rag']` |
+| **`in` / `not in`** | Membership check returning `True` or `False`—tests whether a key is in a `dict` or an item is in a `set`. | `if tool_name not in registry:` |
 | **`O(1)` Lookup** | "Constant time"—checking `"x" in my_set` or `my_dict["x"]` takes roughly the same tiny fraction of a microsecond for 10 items or 1,000,000 items. | `"search_kb" in allowed_tools` |
 | **Hashable** | Any immutable value Python can turn into a quick lookup fingerprint (`str`, `int`, `tuple` of strings). Only hashable values can be `dict` keys or `set` items! | `("search_kb", "503")` is hashable; `["search_kb", "503"]` is **not**. |
 | **Set Difference (`A - B`)** | Items present in set `A` that are **missing** from set `B`. Great for catching unauthorized requests. | `{"read", "delete"} - {"read"}` -> `{"delete"}` |
@@ -23,7 +28,7 @@
 
 ---
 
-## Part 1: Core Python — Every Concept & Syntax Used in Lesson 05
+## Part 1: Core Python — Dictionaries, Sets & First-Class Functions
 
 ### 1.1 Why Dictionaries Exist (Think Like a Phonebook)
 In Lesson 04, you stored items in a `list` and looked them up by position (`tasks[0]`).
@@ -75,7 +80,7 @@ Use a **`set`**:
 raw_tags = ["python", "agents", "python", "rag"]
 unique_tags = set(raw_tags)     # Converts list -> set: {'python', 'agents', 'rag'}
 unique_tags.add("evals")        # Notice sets use .add(), NOT .append()!
-print("rag" in unique_tags)     # True (instant lookup!)
+print("rag" in unique_tags)     # True (instant O(1) lookup!)
 ```
 **Two crucial details every Python developer must know about sets:**
 1. **Empty set vs. empty dict:**
@@ -84,7 +89,7 @@ print("rag" in unique_tags)     # True (instant lookup!)
    empty_set = set()   # ALWAYS write set() for an empty set!
    ```
 2. **Sets have NO guaranteed order:**
-   If you print `unique_tags`, Python can display the items in any order! That is why line 57 of `example_05.py` wraps it in **`sorted(unique_tags)`**—`sorted(...)` turns any collection into an alphabetically ordered **`list`** (`['agents', 'python', 'rag']`).
+   If you print `unique_tags`, Python can display the items in any order! That is why `example_05.py` wraps it in **`sorted(unique_tags)`**—`sorted(...)` turns any collection into an alphabetically ordered **`list`** (`['agents', 'python', 'rag']`).
 
 ### 1.5 Set Math (`-`, `&`, `|`) for Permissions & Diffs
 Sets shine when comparing two groups of permissions or items:
@@ -98,7 +103,7 @@ print(requested | allowed)   # Union:        all unique items combined
 ```
 
 ### 1.6 Storing Functions Inside a Dictionary (No Parentheses `()`!)
-This is one of the coolest powers of Python—and it's used in every AI tool framework:
+This is one of the coolest powers of Python—and it is used in every AI tool framework:
 - Writing `tool_search_kb("503 spikes")` **calls** the function right now and gives you back a string.
 - Writing `tool_search_kb` (with **no `()`**) refers to the **function itself** as an object!
 
@@ -113,7 +118,7 @@ output = chosen_fn("503 spikes")          # NOW call it with ()!
 ```
 
 ### 1.7 Decoding `from typing import Callable` and Nested Type Hints
-Look at lines 7 and 23–25 of `example_05.py`—let's translate every piece into plain English:
+Look at `example_05.py`—let's translate every piece of its type annotations into plain English:
 ```python
 from typing import Callable
 
@@ -126,7 +131,7 @@ def dispatch_tool(
 ) -> str:
 ```
 - `from typing import Callable`: imports the `Callable` type label from Python's built-in `typing` module.
-- `Callable[[str], str]`: inside `[ [input_types], return_type ]` — means *"a function taking one `str` argument and returning one `str`"*.
+- `Callable[[str], str]`: inside `[[input_types], return_type]` — means *"a function taking one `str` argument and returning one `str`"*.
 - `registry: dict[str, Callable[[str], str]]`: *"a dictionary mapping string tool names to `(str) -> str` functions"*.
 - `allowed_tools: set[str]`: *"a set of permitted tool-name strings"*.
 - `seen_calls: set[tuple[str, str]]`: *"a set storing `(tool_name, argument)` 2-string tuples"*.
@@ -140,14 +145,13 @@ Developers use `!r` in logs and debugging messages because it makes empty string
 
 ---
 
-## Part 2: Agentic AI Concepts Explained Simply
+## Part 2: Agentic AI Concepts Explained Simply (With Examples & Output)
 
-### 2.1 Why Dynamic Tool Registries Replace Giant `if/elif` Chains
+### 2.1 Dynamic Tool Registries & The 3 Security Gates
 In Lesson 03, `execute_tool` checked `if tool_name == "check_health": ... elif tool_name == "check_deploy": ...`. That works for 2 tools, but breaks down at 30 tools!
 With a **Tool Registry (`dict`)**, adding a new tool is just adding one key-value pair to the dictionary—`dispatch_tool` never needs editing.
 
-### 2.2 The 3 Security & Reliability Gates Before Running Any Tool
-When an LLM asks to call a tool (`tool_name`, `argument`), never execute it blindly! Run 3 deterministic checks first:
+Before executing any tool requested by an LLM, a production runtime runs **3 deterministic gates**:
 1. **Gate 1 — Unknown / Hallucinated Tool Check (`if tool_name not in registry:`):**
    LLMs sometimes invent plausible-sounding tools that do not exist (`"drop_database"`). Returning `"ERROR: Unknown tool ..."` lets the agent recover instead of crashing with `KeyError`.
 2. **Gate 2 — RBAC Permission Guard (`if tool_name not in allowed_tools:`):**
@@ -155,53 +159,67 @@ When an LLM asks to call a tool (`tool_name`, `argument`), never execute it blin
 3. **Gate 3 — Duplicate-Call Deduplication (`if call_signature in seen_calls:`):**
    Agents stuck in loops often call the exact same tool with the exact same argument over and over (`("search_kb", "503 spikes")`). Recording `(tool_name, argument)` tuples in `seen_calls` skips redundant repeats while still allowing `("search_kb", "404 errors")` (different argument)!
 
+### 2.2 Example 1: Safe Tool Dispatching with RBAC & Deduplication
+Watch all 3 gates protect an agent runtime in just a few lines:
+
+```python
+def search_kb(query: str) -> str:
+    return f"KB match for '{query}': Restart worker pool on 503 spikes."
+
+def restart_worker(service: str) -> str:
+    return f"Restarted worker for '{service}'."
+
+registry = {"search_kb": search_kb, "restart_worker": restart_worker}
+viewer_allowed = {"search_kb"}
+seen_calls: set[tuple[str, str]] = set()
+
+for tool, arg in [("search_kb", "503 spikes"), ("search_kb", "503 spikes"), ("restart_worker", "api")]:
+    if tool not in registry:
+        result = f"ERROR: Unknown tool '{tool}'"
+    elif tool not in viewer_allowed:
+        result = f"DENIED: '{tool}' not allowed"
+    elif (tool, arg) in seen_calls:
+        result = f"SKIPPED: Duplicate ({tool}, {arg!r})"
+    else:
+        seen_calls.add((tool, arg))
+        result = registry[tool](arg)
+    print(f"{tool} -> {result}")
+```
+**Output:**
+```text
+search_kb -> KB match for '503 spikes': Restart worker pool on 503 spikes.
+search_kb -> SKIPPED: Duplicate ('search_kb', '503 spikes')
+restart_worker -> DENIED: 'restart_worker' not allowed
+```
+
+### 2.3 Example 2: Filtering a Research Frontier While Preserving Order
+Web-research agents discover candidate URLs in batches. Using a `set` (`visited`) for instant duplicate detection alongside a `list` (`new_urls`) preserves discovery order without scraping any URL twice:
+
+```python
+visited = {"https://docs.python.org"}
+candidates = ["https://docs.python.org", "https://a.dev", "https://a.dev", "https://b.dev"]
+new_urls = []
+
+for url in candidates:
+    if url not in visited:
+        new_urls.append(url)
+        visited.add(url)
+
+print("To fetch:", new_urls)
+print("Total visited:", len(visited))
+```
+**Output:**
+```text
+To fetch: ['https://a.dev', 'https://b.dev']
+Total visited: 3
+```
+
 ---
 
-## Part 3: Line-by-Line Walkthrough of `example_05.py`
+## Practice: Run the Example & Exercise
 
-Open [example_05.py](example_05.py) and trace what happens:
+All step-by-step code explanations, syntax notes, and worked examples are documented directly inside the Python files:
 
-1. **Part A (`Simple Dict & Set Basics`, Lines 50–58):**
-   - Creates `menu_prices = {"coffee": 3.50, "tea": 2.50}`.
-   - Prints `menu_prices["coffee"]` (`3.5`) and `menu_prices.get("juice", "Not on menu")` (`Not on menu`).
-   - Converts `raw_tags` to `set(raw_tags)` (removing the duplicate `"python"`) and prints `sorted(unique_tags)` (`['agents', 'python', 'rag']`).
-   - Computes `{"read", "write"} - {"read"}` -> `{'write'}`.
-
-2. **Part B (`Dynamic Tool Registry & RBAC`, Lines 63–81):**
-   - Builds `registry` mapping `"search_kb"` -> `tool_search_kb` and `"restart_worker"` -> `tool_restart_worker`.
-   - Sets `viewer_permissions = {"search_kb"}` and `seen_calls = set()`.
-   - Loops `for name, arg in test_calls:` (unpacking each 2-item tuple from `test_calls`):
-     - Call 1 `("search_kb", "503 spikes")`: passes all 3 gates -> adds tuple to `seen_calls` -> runs `tool_search_kb("503 spikes")` -> returns KB match!
-     - Call 2 `("search_kb", "503 spikes")`: passes Gates 1 & 2, **caught by Gate 3** (`call_signature in seen_calls`) -> returns `SKIPPED`!
-     - Call 3 `("restart_worker", "billing-api")`: exists in `registry`, **caught by Gate 2** (`not in viewer_permissions`) -> returns `DENIED`!
-     - Call 4 `("drop_database", "prod")`: **caught by Gate 1** (`not in registry`) -> returns `ERROR: Unknown tool`!
-
----
-
-## Part 4: Step-by-Step Guide for `exercise_05.py`
-
-Open [exercise_05.py](exercise_05.py). You will implement two functions:
-
-### Task 1: `find_unauthorized_tools(requested_tools: list[str], allowed_tools: set[str]) -> set[str]`
-- **Goal:** Find every tool in `requested_tools` that is NOT in `allowed_tools`.
-- **Worked Example:**
-  `requested_tools = ["read", "write", "delete"]`, `allowed_tools = {"read", "search"}`
-  1. Convert the list to a set: `set(requested_tools)` -> `{"read", "write", "delete"}`.
-  2. Subtract `allowed_tools`: `{"read", "write", "delete"} - {"read", "search"}` -> `{"write", "delete"}`.
-- **One-line solution:** `return set(requested_tools) - allowed_tools`.
-
-### Task 2: `filter_unvisited_urls(candidate_urls: list[str], visited_urls: set[str]) -> list[str]`
-- **Why not just `list(set(candidate_urls) - visited_urls)`?**
-  Two reasons! First, `set` destroys the original order (`["https://a.dev", "https://b.dev"]` could come out backwards). Second, `run_checks()` asserts that `visited_urls` itself was updated to include the newly seen URLs!
-- **Worked Example:**
-  Start with `visited = {"https://docs.python.org"}`, `candidate_urls = ["https://docs.python.org", "https://a.dev", "https://a.dev", "https://b.dev"]`:
-  1. `"https://docs.python.org"`: already in `visited` -> skip!
-  2. First `"https://a.dev"`: NOT in `visited` -> append to `new_urls` AND `visited.add("https://a.dev")`.
-  3. Second `"https://a.dev"`: NOW in `visited` -> skip!
-  4. `"https://b.dev"`: NOT in `visited` -> append to `new_urls` AND `visited.add("https://b.dev")`.
-  - Returns `["https://a.dev", "https://b.dev"]`, and `visited` now holds all 3 unique URLs!
-
-Run both files:
 ```bash
 python module_02_data_structures_and_tool_memory/lessons/lesson_05_dicts_sets_and_tool_registries/example_05.py
 python module_02_data_structures_and_tool_memory/lessons/lesson_05_dicts_sets_and_tool_registries/exercise_05.py

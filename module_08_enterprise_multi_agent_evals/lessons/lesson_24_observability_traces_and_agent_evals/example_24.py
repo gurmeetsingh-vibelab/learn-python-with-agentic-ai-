@@ -1,11 +1,27 @@
 """Lesson 24 Example: Context Managers & Metrics -> Trace Spans & Agent Evals.
 
-What this script demonstrates:
-- Part A: Building a custom `with timed_block(...):` context manager using
-          `@contextmanager`, `Iterator[None]`, `time.perf_counter()`, and `try / finally`.
-- Part B: OpenTelemetry-style `TraceCollector` recording child `Span`s (including
-          `status="error"` on exceptions via bare `raise`), plus automated trajectory
-          evaluation (`iter()` subsequence matching + `max_steps`) and a CI pass-rate scorecard.
+WHAT WE ARE BUILDING
+--------------------
+1. `timed_block`: A custom `with` context manager using `@contextmanager`, `Iterator[None]`,
+   `time.perf_counter()`, and `try / finally`.
+2. `TraceCollector` + `Span`: An OpenTelemetry-style per-request tracer that records
+   latency (`duration_ms`), token usage, USD cost, and `status="error"` on exceptions.
+3. `run_eval_case`: An automated trajectory evaluator using `iter()` subsequence
+   matching and a `max_steps` ceiling to produce a CI pass-rate scorecard.
+
+WHY IT MATTERS
+--------------
+Without span-level traces, you cannot tell whether latency came from an LLM router or
+an MCP tool, and failed steps vanish if `finally:` is missing. Without trajectory +
+CI scorecard evals, prompt or model updates can silently break production workflows.
+
+HOW IT WORKS
+------------
+1. `@contextmanager` turns a generator with one `yield` into a `with` block; `try /
+   except Exception / raise / finally` records `status="error"` and re-throws the
+   original error while still appending the `Span`.
+2. `it = iter(actual_tools)` creates a forward-only cursor so `all(req in it for req in
+   expected_tools)` verifies relative tool order in O(N) time while allowing extra steps.
 
 Run this file:
     python module_08_enterprise_multi_agent_evals/lessons/lesson_24_observability_traces_and_agent_evals/example_24.py
@@ -50,7 +66,7 @@ class TraceCollector:
     """Collects child `Span` records for one end-to-end agent request."""
 
     trace_id: str
-    # Per-instance fresh list so separate traces never share spans.
+    # Per-instance fresh list (`default_factory=list`) so separate traces never share spans.
     spans: list[Span] = field(default_factory=list)
 
     @contextmanager
@@ -72,6 +88,7 @@ class TraceCollector:
         return {
             "trace_id": self.trace_id,
             "span_count": len(self.spans),
+            # Generator expression inside `sum(...)` totals tokens without allocating a temp list.
             "total_tokens": sum(s.tokens for s in self.spans),
             # `round(..., 6)` avoids binary float artifacts like `0.00030000000000000003`.
             "total_cost_usd": round(sum(s.cost_usd for s in self.spans), 6),

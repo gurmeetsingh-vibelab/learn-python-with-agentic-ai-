@@ -1,11 +1,28 @@
 """Lesson 22 Example: Composition & Handoffs -> Supervisor Multi-Agent Orchestration.
 
-What this script demonstrates:
-- Part A: Composing small single-purpose worker functions stored in a dictionary.
-- Part B: Routing tasks across specialist classes (`DiagnosticsAgent`, `FinOpsAgent`)
-          that implement a shared `SpecialistAgent` `Protocol`, handing off via structured
-          `HandoffPacket` dataclasses, verifying evidence with `VerifierAgent`, and
-          preventing infinite handoff loops with `max_handoffs`.
+WHAT WE ARE BUILDING
+--------------------
+A bounded multi-agent supervisor (`SupervisorOrchestrator`) that routes incoming requests
+to narrow specialist agents (`DiagnosticsAgent`, `FinOpsAgent`), collects structured
+`HandoffPacket` evidence, gates completion through an independent `VerifierAgent`, and
+stops runaway handoff cycles with a strict `max_handoffs` ceiling.
+
+WHY IT MATTERS
+--------------
+Single-agent prompts with dozens of mixed SRE and billing tools suffer from tool
+confusion, instruction dilution, and self-grading bias. Splitting responsibilities
+across specialists with a typed `HandoffPacket` contract keeps each agent focused while
+preventing infinite `A -> B -> A` loops.
+
+HOW IT WORKS
+------------
+1. `HandoffPacket` defines the structured payload passed between agents (`worker`,
+   `summary`, `evidence`, `next_worker`).
+2. `SpecialistAgent(Protocol)` defines a structural typing contract (`name` + `handle`)
+   so any matching class plugs in without inheritance.
+3. `SupervisorOrchestrator` indexes specialists in `self._workers` via a dict
+   comprehension, picks the starting worker, and loops `while current is not None:`
+   while checking `handoffs >= max_handoffs` *before* each step.
 
 Run this file:
     python module_08_enterprise_multi_agent_evals/lessons/lesson_22_multi_agent_orchestration_and_handoffs/example_22.py
@@ -21,19 +38,20 @@ class HandoffPacket:
 
     worker: str
     summary: str
-    # `field(default_factory=list)` creates a brand-new empty list for EACH instance.
-    # (Writing `evidence: list[str] = []` is forbidden in dataclasses because every
-    # packet would accidentally share the exact same list object!)
+    # `field(default_factory=list)` calls `list()` fresh for EACH new packet instance.
+    # Writing `evidence: list[str] = []` is forbidden in dataclasses because every
+    # instance would share the exact same mutable list object.
     evidence: list[str] = field(default_factory=list)
-    # `str | None` means either a worker name string (e.g. "verifier") or `None` to stop.
+    # Union type `str | None`: either a target worker name (e.g. "verifier") or `None` to stop.
     next_worker: str | None = None
 
 
 class SpecialistAgent(Protocol):
     """Structural interface (duck-typing contract) every specialist must satisfy.
 
-    Any class that has a `name: str` attribute and a matching `handle(...)` method
-    automatically satisfies `SpecialistAgent`—no explicit inheritance required.
+    Any class defining `name: str` and a matching `handle(...)` method automatically
+    satisfies `SpecialistAgent`—no explicit base-class inheritance is required.
+    The `...` (`Ellipsis`) body marks this as a type-only interface signature.
     """
 
     name: str
@@ -44,6 +62,7 @@ class SpecialistAgent(Protocol):
 class DiagnosticsAgent:
     """Specialist responsible for inspecting service outages and error spikes."""
 
+    # Class attribute read by SupervisorOrchestrator's dict comprehension (`s.name`).
     name = "diagnostics"
 
     def handle(self, goal: str, shared_evidence: list[str]) -> HandoffPacket:
@@ -77,7 +96,7 @@ class VerifierAgent:
     name = "verifier"
 
     def handle(self, goal: str, shared_evidence: list[str]) -> HandoffPacket:
-        # Empty list `[]` is falsy in Python, so `if not shared_evidence:` catches missing evidence.
+        # Empty list `[]` is falsy in Python, so `if not shared_evidence:` catches zero evidence.
         if not shared_evidence:
             return HandoffPacket(
                 worker=self.name,
@@ -87,7 +106,7 @@ class VerifierAgent:
         return HandoffPacket(
             worker=self.name,
             summary=f"VERIFIED {len(shared_evidence)} evidence item(s) for final report.",
-            next_worker=None,  # `None` tells the supervisor loop to terminate cleanly
+            next_worker=None,  # `None` tells the supervisor's `while current is not None:` loop to stop
         )
 
 
@@ -101,7 +120,7 @@ class SupervisorOrchestrator:
 
     def pick_initial_worker(self, goal: str) -> str:
         """Select the narrowest starting specialist based on intent keywords."""
-        low = goal.lower()
+        low = goal.lower()  # Normalize case so "INVOICE" or "Invoice" matches reliably
         if "invoice" in low or "refund" in low or "charge" in low:
             return "finops"
         return "diagnostics"
@@ -113,7 +132,7 @@ class SupervisorOrchestrator:
         trace: list[str] = []
         handoffs = 0
 
-        # Always compare against `None` with `is not None` (identity check).
+        # Always compare against `None` with `is not None` (identity check), never `while current:`.
         while current is not None:
             # Check budget BEFORE running the next worker so `max_handoffs` is a strict ceiling.
             if handoffs >= max_handoffs:
@@ -134,7 +153,7 @@ def main() -> None:
     # PART A: Simple Object Composition Basics
     # ------------------------------------------------------------------
     print("=== PART A: SIMPLE WORKER COMPOSITION BASICS ===")
-    # Store small single-purpose callables in a dict and compose `exclaim(upper(text))`
+    # Store small single-purpose `lambda` callables in a dict and compose `exclaim(upper(text))`
     sample_workers = {"upper": lambda s: s.upper(), "exclaim": lambda s: s + "!"}
     val = sample_workers["exclaim"](sample_workers["upper"]("multi agent"))
     print("Composed worker output:", val, "\n")

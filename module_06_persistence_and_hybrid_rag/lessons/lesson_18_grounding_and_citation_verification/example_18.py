@@ -1,11 +1,26 @@
-"""Lesson 18 Example: Regex & Set Verification -> Anti-Hallucination Citation Gate.
+r"""Lesson 18 Example: Regex & Set Verification -> Anti-Hallucination Citation Gate.
 
-What this script demonstrates:
-- Part A: Compiling a regex with `re.compile()` and raw strings `r"..."`,
-  capturing citation IDs inside `[...]`, and finding unknown tags with set difference `-`.
-- Part B: A 3-stage deterministic Citation Verifier Gate (`verify_grounded_answer`)
-  that blocks missing citations, fabricated IDs, and ungrounded claims via
-  set intersection `&`.
+WHAT WE ARE BUILDING:
+- Part A: A pre-compiled regex (`CITATION_RE`) using raw strings `r"..."`,
+  escaped brackets `\[`/`\]`, and a capture group `(...)` to extract citation
+  IDs, paired with set difference `-` to spot unknown tags.
+- Part B: A 3-gate deterministic Citation Verifier (`verify_grounded_answer`)
+  that blocks uncited claims, fabricated `[doc_99]` IDs, and ungrounded answers
+  whose content words don't overlap with the cited chunks.
+
+WHY IT MATTERS:
+- Even with real retrieved chunks in the prompt, LLMs can omit citations,
+  invent plausible-looking IDs (`[doc_99]`), or attach a real ID to an unrelated claim.
+- A deterministic Python verifier gate runs in microseconds with zero extra
+  LLM tokens and blocks hallucinations before they reach users.
+
+HOW IT WORKS:
+1. `re.compile(r"\[([a-zA-Z0-9_]+)\]")` compiles the citation pattern once.
+2. Gate 1 checks `if not cited:` to reject answers with zero citations.
+3. Gate 2 computes `set(cited) - set(retrieved_chunks.keys())` to catch
+   fabricated IDs not present in the retrieved evidence.
+4. Gate 3 extracts 4+ char words (`{4,}`) from cited chunks and the answer
+   (minus `set(cited)`) and requires `len(answer_words & cited_words) >= 2`.
 
 Run this file:
     python module_06_persistence_and_hybrid_rag/lessons/lesson_18_grounding_and_citation_verification/example_18.py
@@ -16,7 +31,7 @@ import re  # Python's built-in regular expression module for pattern matching
 
 # `UPPER_SNAKE_CASE` marks a module-level constant.
 # - `r"..."` is a raw string so backslashes (`\[`, `\]`) pass straight to the regex engine.
-# - `\[` and `\]` match literal square brackets (unescaped `[...]` defines a character set).
+# - `\[` and `\]` match literal square brackets (unescaped `[...]` defines a character class).
 # - `(...)` is a capture group so `.findall()` returns just the inner ID (e.g., `"doc_1"`).
 # - `[a-zA-Z0-9_]+` matches one or more letters, digits, or underscores.
 CITATION_RE = re.compile(r"\[([a-zA-Z0-9_]+)\]")
@@ -38,6 +53,7 @@ def verify_grounded_answer(answer: str, retrieved_chunks: dict[str, str]) -> tup
         return (False, "REJECTED: Answer contains no citations.")
 
     # Gate 2: Reject fabricated IDs using set subtraction `set(cited) - set(retrieved_chunks.keys())`
+    # `sorted(...)` turns the unordered set into a deterministic list for clean logs.
     invalid = sorted(set(cited) - set(retrieved_chunks.keys()))
     if invalid:
         return (False, f"REJECTED: Fabricated citation IDs {invalid}.")

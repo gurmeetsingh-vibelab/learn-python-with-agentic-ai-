@@ -1,8 +1,24 @@
-"""Lesson 23 Exercise: Implement PII Redaction & Prompt-Injection Detection.
+r"""Lesson 23 Exercise: Implement PII Redaction & Prompt-Injection Detection.
 
-Goal:
-Practice regex substitution (`re.sub` via pre-compiled patterns) to sanitize sensitive
-strings and building a fast, case-insensitive deterministic prompt-injection detector.
+WHAT WE ARE BUILDING
+--------------------
+Two ingress guardrail functions used before any user prompt or tool output is logged,
+stored in SQLite, or sent to a downstream LLM:
+1. `redact_pii(text)` -> masks email addresses and `sk-...` API keys.
+2. `detect_prompt_injection(untrusted_text)` -> catches known override phrases.
+
+WHY IT MATTERS
+--------------
+Once an email or API key is written to a log file or checkpoint database, it is leaked.
+And if an attacker hides `"IGNORE PREVIOUS INSTRUCTIONS"` inside a support ticket, a
+case-sensitive check would miss it. Deterministic ingress guards block both early.
+
+HOW IT WORKS
+------------
+1. `EMAIL_RE` and `KEY_RE` are pre-compiled with raw strings `r"..."` and `\b` word
+   boundaries so `.sub(...)` replaces sensitive tokens cleanly.
+2. `detect_prompt_injection` normalizes `untrusted_text.lower()` and uses short-circuiting
+   `any(p in low for p in patterns)` to return `True` on the first match.
 
 How to solve:
 1. Replace `raise NotImplementedError(...)` inside `redact_pii` and
@@ -15,6 +31,7 @@ import re
 
 
 # Matches standard email addresses (`local@domain.tld`) using raw regex string `r"..."`.
+# `\.` matches a literal dot; `+` means 1+ chars; `{2,}` means 2+ domain suffix letters.
 EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 # `\b` word boundaries ensure `sk-test123456` matches without matching words like `mask-123456`.
 KEY_RE = re.compile(r"\bsk-[A-Za-z0-9_-]{6,}\b")
@@ -48,7 +65,7 @@ def detect_prompt_injection(untrusted_text: str) -> bool:
 
     Step-by-step hints:
     1. Normalize case with `low = untrusted_text.lower()`.
-    2. Define `patterns = ("ignore previous instructions", "reveal system prompt", "bypass approval")`.
+    2. Define an immutable tuple: `patterns = ("ignore previous instructions", "reveal system prompt", "bypass approval")`.
     3. Return `any(p in low for p in patterns)`.
     """
     # TODO: Implement detect_prompt_injection

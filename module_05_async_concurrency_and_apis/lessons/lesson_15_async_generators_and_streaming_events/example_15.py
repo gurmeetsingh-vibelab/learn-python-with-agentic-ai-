@@ -1,10 +1,22 @@
 """Lesson 15 Example: Async Generators & Streaming -> Live Agent Event Streams.
 
-What this script demonstrates:
-- Part A: Synchronous generators (`yield` + lazy `list(...)`) and parsing
-  Server-Sent Events (`data: {...}`, `data: [DONE]`, `: keep-alive`).
-- Part B: An `async def ... yield` generator (`AsyncIterator[dict[str, str]]`)
-  consumed live with `async for`, assembling streamed tokens via `"".join(tokens)`.
+WHAT WE ARE BUILDING:
+- Part A: A synchronous generator (`sync_step_numbers`) using `yield` and a Server-Sent
+  Events parser (`parse_sse_line`) that handles `data: {...}`, `data: [DONE]`, and comments.
+- Part B: An async generator (`stream_agent_run`) emitting typed agent events (`thinking`,
+  `tool_start`, `tool_result`, `token`, `done`) consumed live with `async for`.
+
+WHY IT MATTERS:
+- Multi-step agents can take several seconds to plan, run tools, and write a response.
+- Streaming typed events and tokens as they happen keeps the UI responsive from
+  millisecond 1 instead of blocking behind a blank loading spinner.
+
+HOW IT WORKS:
+1. `async def ... yield` creates an async generator (`AsyncIterator[dict[str, str]]`).
+2. Callers iterate with `async for ev in stream_agent_run(...):` inside an `async def`.
+3. `parse_sse_line` strips whitespace, checks `.startswith("data:")`, slices past
+   `"data:"` with `len("data:")`, ignores `[DONE]`, and decodes JSON with `json.loads()`.
+4. `"".join(tokens)` reassembles streamed token chunks into the final text string.
 
 Run this file:
     python module_05_async_concurrency_and_apis/lessons/lesson_15_async_generators_and_streaming_events/example_15.py

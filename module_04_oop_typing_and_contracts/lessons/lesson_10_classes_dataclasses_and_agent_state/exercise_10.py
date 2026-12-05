@@ -1,10 +1,21 @@
 """Lesson 10 Exercise: Build Typed Dataclasses for Agent Results & Sessions.
 
-Goal:
-Practice creating `@dataclass` models, using `field(default_factory=list)` so
-instances never share mutable lists, and writing state-transition methods with `self`.
+WHAT YOU ARE BUILDING:
+Two `@dataclass` models that form the state backbone of a tool-using AI agent:
+1. `ToolResult`: a typed record storing `tool_name`, `ok`, and `output` for one tool call.
+2. `AgentSession`: a session container tracking `goal`, `max_steps`, `steps_used`, and
+   an isolated `results: list[ToolResult]` list, plus `add_result()` and `remaining_steps()`.
 
-How to solve:
+WHY IT MATTERS:
+If two agent sessions accidentally share the same `results` list, or if `remaining_steps()`
+can return negative numbers, multi-session agents corrupt each other's tool history.
+
+HOW THE TESTS WORK:
+`run_checks()` creates two separate `AgentSession` objects (`s1` and `s2`), adds a
+`ToolResult` only to `s1`, and asserts that `s1.steps_used == 1`, `s1.remaining_steps() == 2`,
+and `len(s2.results) == 0` (proving `field(default_factory=list)` isolated `s1` and `s2`).
+
+HOW TO SOLVE:
 1. Replace `pass` in `ToolResult` with the 3 required typed fields.
 2. Replace `raise NotImplementedError(...)` inside `AgentSession.add_result` and
    `AgentSession.remaining_steps` with your implementation.
@@ -52,6 +63,7 @@ class AgentSession:
     goal: str
     max_steps: int = 5
     steps_used: int = 0
+    # `field(default_factory=list)` calls `list()` per instance so `s1` and `s2` never share a list.
     results: list[ToolResult] = field(default_factory=list)
 
     def add_result(self, result: ToolResult) -> None:

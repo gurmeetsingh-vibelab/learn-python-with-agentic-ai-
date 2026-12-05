@@ -1,8 +1,19 @@
 """Lesson 19 Exercise: Implement a Cyclic MiniGraph with Recursion Guard.
 
-Goal:
-Practice storing node functions and routers in dictionaries, transitioning immutable
-state copies step by step, and enforcing a strict `max_steps` cycle limit.
+WHAT WE ARE BUILDING:
+  Your own `MiniGraph` cyclic state-graph runner supporting `add_node`, `add_edge`,
+  `add_conditional_edge`, and `run(..., max_steps=10)`.
+
+WHY IT MATTERS:
+  Understanding how nodes, routers, and recursion limits work under the hood
+  removes all mystery from LangGraph's `StateGraph` and `recursion_limit`.
+
+HOW IT WORKS:
+  1. Store node functions in `self._nodes`, fixed transitions in `self._edges`,
+     and dynamic routers in `self._routers`.
+  2. In `run()`, loop `while current != END`: check `steps >= max_steps` BEFORE
+     invoking `self._nodes[current](state)`, then pick the next node from
+     `_routers` (if present) or `_edges.get(current, END)`.
 
 How to solve:
 1. Complete `MiniGraph` (`add_node`, `add_edge`, `add_conditional_edge`, `run`).

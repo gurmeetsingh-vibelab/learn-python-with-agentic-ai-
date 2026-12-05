@@ -1,14 +1,24 @@
 """Lesson 04 Exercise: Sliding Window & Audit Record Builder.
 
-Goal:
-Practice list indexing (`messages[0]`), chained slicing (`messages[1:][-k:]`),
-list concatenation (`[x] + y`), in-place list mutation (`.append()`),
-and building immutable tuples `(a, b, c)`.
+WHAT YOU ARE BUILDING:
+Two core memory-management functions used in agent runtimes:
+1. `trim_history(...)`: pins `messages[0]` (system prompt) and keeps as many recent messages
+   as fit inside a total message count limit (`max_total_messages`).
+2. `record_audit_event(...)`: appends an immutable `(step_number, tool_name, success)` tuple
+   to an existing `audit_log` list in place.
 
-How to solve:
+WHY IT MATTERS:
+Agents need bounded memory so prompts stay within context limits, and immutable audit tuples
+so past tool actions cannot be altered accidentally later in the run.
+
+HOW THE TESTS WORK:
+`run_checks()` uses Python's `assert <condition>` statement. If a function returns the wrong
+value or mutates the wrong type, Python raises `AssertionError` and stops.
+
+HOW TO SOLVE:
 1. Replace `raise NotImplementedError(...)` inside `trim_history` and `record_audit_event`
    with your code (`NotImplementedError` is a built-in placeholder error for unfinished functions).
-2. Run this file to test your work against the built-in `assert` self-checks:
+2. Run this file until you see `All Lesson 04 checks passed!`:
        python module_02_data_structures_and_tool_memory/lessons/lesson_04_lists_tuples_and_conversation_history/exercise_04.py
 """
 
@@ -23,11 +33,13 @@ def trim_history(messages: list[str], max_total_messages: int) -> list[str]:
     Worked Example:
     - Input: `messages = ["sys", "u1", "a1", "u2", "a2"]`, `max_total_messages = 3`
     - "sys" takes 1 slot, leaving `keep_recent = 3 - 1 = 2` slots for recent turns.
+    - `messages[1:]` is `["u1", "a1", "u2", "a2"]`; `[-2:]` is `["u2", "a2"]`.
     - Return: `["sys", "u2", "a2"]` (total length == 3).
 
     Step-by-step hints:
     1. Handle empty/non-positive edge cases: `if not messages or max_total_messages <= 0: return []`
     2. If `max_total_messages == 1`: only the system prompt fits -> `return [messages[0]]`
+       (Note: `[messages[0]]` wraps the string in a 1-item list; without `[ ]`, `str + list` fails!)
     3. Otherwise compute `keep_recent = max_total_messages - 1`.
     4. Use chained slicing `messages[1:][-keep_recent:]` and join with `[messages[0]] + ...`.
     """
@@ -41,6 +53,11 @@ def record_audit_event(audit_log: list[tuple[int, str, bool]], tool_name: str, s
     Note on `-> None`:
     This function mutates the caller's `audit_log` list directly using `.append(...)`
     and does NOT `return` a value.
+
+    Worked Example:
+    - Start with `log = []`
+    - `record_audit_event(log, "search_docs", True)` -> `log` becomes `[(1, "search_docs", True)]`
+    - `record_audit_event(log, "run_sql", False)`    -> `log` becomes `[(1, "search_docs", True), (2, "run_sql", False)]`
 
     Step-by-step hints:
     1. If `audit_log` currently has 0 items, the first step should be `1`:

@@ -1,8 +1,19 @@
 """Lesson 21 Exercise: Build an Idempotent Human-in-the-Loop (HITL) Gate.
 
-Goal:
-Practice managing approval states ('PENDING', 'APPROVED', 'REJECTED') and
-preventing duplicate resolution of already-processed requests.
+WHAT WE ARE BUILDING:
+  An in-memory `HITLGate` state machine managing `PENDING -> APPROVED` and
+  `PENDING -> REJECTED` transitions with audit attribution (`reviewer`) and an
+  idempotency guard.
+
+WHY IT MATTERS:
+  When approval buttons live in Slack or a web UI, users double-click and
+  webhooks retry. Enforcing `KeyError` for unknown IDs and `RuntimeError` for
+  already-resolved IDs prevents double refunds or duplicate restarts.
+
+HOW IT WORKS:
+  1. `create_request()` stores a defensive copy (`dict(args)`) with `"PENDING"`.
+  2. `resolve()` checks existence (`KeyError`), checks `status == "PENDING"`
+     (`RuntimeError`), and records `"APPROVED"`/`"REJECTED"` plus `reviewer`.
 
 How to solve:
 1. Complete `HITLGate` (`create_request` and `resolve`).

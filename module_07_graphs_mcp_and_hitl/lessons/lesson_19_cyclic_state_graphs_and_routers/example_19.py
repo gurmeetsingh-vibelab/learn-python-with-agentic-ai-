@@ -1,11 +1,23 @@
 """Lesson 19 Example: Cyclic State Graphs (Mini LangGraph Architecture).
 
-This script demonstrates two progressive layers:
+WHAT WE ARE BUILDING:
+  A self-contained cyclic state-machine engine (`MiniStateGraph`) and two
+  progressive demonstrations:
   - Part A: How a Python dictionary maps string step names to functions (dispatch table)
     and updates state immutably with dictionary unpacking (`{**s, ...}`).
   - Part B: A full `MiniStateGraph` runner supporting fixed edges, conditional
     routers (including backward cycles), an `END` sentinel, and a strict
     `max_steps` recursion guard.
+
+WHY IT MATTERS:
+  Real agents (coding, RAG, ops) rarely succeed in one linear pass—they need
+  to verify output, detect failures, and loop back to retry with bounded safety.
+
+HOW IT WORKS:
+  1. Nodes are registered in `self._nodes` (`dict[str, NodeFn]`).
+  2. Transitions live in `self._edges` (fixed) or `self._routers` (conditional).
+  3. `run()` loops `while current != END`, enforcing `steps >= max_steps` BEFORE
+     each node call and updating `state` immutably on every step.
 
 Run this file:
     python module_07_graphs_mcp_and_hitl/lessons/lesson_19_cyclic_state_graphs_and_routers/example_19.py

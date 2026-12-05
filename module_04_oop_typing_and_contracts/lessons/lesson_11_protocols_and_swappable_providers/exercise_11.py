@@ -1,11 +1,22 @@
 """Lesson 11 Exercise: Build Swappable MemoryStore Implementations.
 
-Goal:
-Practice implementing two independent classes (`InMemoryStore` and `ReadOnlyStore`)
-that satisfy the exact same `MemoryStore(Protocol)` contract without inheritance,
-including raising `PermissionError` when a read-only store blocks writes.
+WHAT YOU ARE BUILDING:
+Two independent storage classes (`InMemoryStore` and `ReadOnlyStore`) that satisfy the
+exact same `MemoryStore(Protocol)` contract without inheriting from it:
+1. `InMemoryStore`: mutable key-value dictionary store supporting `save()` and `load()`.
+2. `ReadOnlyStore`: immutable policy store that allows `load()` and blocks `save()` with
+   `PermissionError("Store is read-only")`.
 
-How to solve:
+WHY IT MATTERS:
+Agents swap memory backends between unit tests (`InMemoryStore`), immutable policy lookups
+(`ReadOnlyStore`), and production databases (`SQLite`/`Redis`) without changing agent code.
+
+HOW THE TESTS WORK:
+`run_checks()` injects both `InMemoryStore` and `ReadOnlyStore` into `read_from_store(store, key)`,
+verifies missing keys return `None` (not `KeyError`), and runs a `try/except PermissionError`
+negative test to confirm `ReadOnlyStore.save()` forbids writes.
+
+HOW TO SOLVE:
 1. Replace `raise NotImplementedError(...)` inside `InMemoryStore.save`,
    `InMemoryStore.load`, `ReadOnlyStore.save`, and `ReadOnlyStore.load`.
 2. Run this file to verify:
@@ -18,6 +29,7 @@ from typing import Protocol
 class MemoryStore(Protocol):
     """Contract for any key-value store that supports `save()` and `load()`."""
 
+    # `...` (Ellipsis) marks signature-only stubs; `str | None` means str or None.
     def save(self, key: str, value: str) -> None: ...
     def load(self, key: str) -> str | None: ...
 
@@ -26,6 +38,7 @@ class InMemoryStore:
     """Mutable key-value memory store backed by a dictionary."""
 
     def __init__(self) -> None:
+        # Leading `_` marks `_data` as internal state accessed via `save`/`load`.
         self._data: dict[str, str] = {}
 
     def save(self, key: str, value: str) -> None:

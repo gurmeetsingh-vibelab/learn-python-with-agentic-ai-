@@ -1,10 +1,22 @@
 """Lesson 05 Example: Dicts & Sets -> Dynamic Tool Registry & RBAC Enforcement.
 
-What this script demonstrates:
-- Part A: Dictionary lookups (`d[k]`, `d.get()`), `set()` deduplication, `sorted()`,
-          and set difference (`set_a - set_b`).
-- Part B: Storing Python functions inside a dictionary (`registry`) without `()`,
-          enforcing RBAC permissions via a `set`, and deduplicating `(tool, arg)` tuples.
+WHAT WE ARE BUILDING:
+1. Part A demonstrates core Python dictionary lookups (`d[k]`, `d.get(k, fallback)`),
+   `set()` deduplication, `sorted()` for deterministic output, and set difference (`A - B`).
+2. Part B builds a dynamic AI Agent Tool Registry (`dict`) paired with 3 safety gates:
+   - Gate 1: Reject unknown/hallucinated tool names (`not in registry`).
+   - Gate 2: Enforce Role-Based Access Control (`not in allowed_tools`).
+   - Gate 3: Deduplicate repeated `(tool_name, argument)` calls (`in seen_calls`).
+
+WHY IT MATTERS:
+Hardcoding `if/elif` chains for every tool doesn't scale past a few tools. Storing
+first-class functions in a `dict` lets you add tools without changing the dispatcher,
+while `set` membership gives instant O(1) security and loop-deduplication checks.
+
+HOW IT WORKS:
+1. Store functions without `()` in `registry` so they are referenced, not called yet.
+2. Check all 3 gates in order before invoking `registry[tool_name](argument)`.
+3. Record `(tool_name, argument)` as a hashable `tuple` inside `seen_calls` (`set`).
 
 Run this file:
     python module_02_data_structures_and_tool_memory/lessons/lesson_05_dicts_sets_and_tool_registries/example_05.py
@@ -53,6 +65,7 @@ def dispatch_tool(
 
 
 def main() -> None:
+    """Entry point demonstrating dict/set basics and dynamic tool dispatching."""
     # ------------------------------------------------------------------
     # PART A: Simple Python Basics (Dict lookups & Set deduplication)
     # ------------------------------------------------------------------

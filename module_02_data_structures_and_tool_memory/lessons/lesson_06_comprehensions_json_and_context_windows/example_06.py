@@ -1,10 +1,23 @@
 """Lesson 06 Example: Comprehensions & JSON -> Tool Parsing and Token Budgeting.
 
-What this script demonstrates:
-- Part A: List comprehensions, inline conditionals (`A if cond else B`), and `json.loads()`.
-- Part B: Parsing structured LLM JSON tool calls, sorting mixed `dict[str, object]`
-          memories with `sorted(..., key=lambda ..., reverse=True)`, greedy token packing,
-          and formatting output with `json.dumps(..., indent=2)`.
+WHAT WE ARE BUILDING:
+1. Part A demonstrates list comprehensions (`[transform for x in items if cond]`),
+   inline conditionals (`A if cond else B`), and `json.loads()`.
+2. Part B implements two essential AI Agent runtime capabilities:
+   - Parsing structured JSON tool calls emitted by an LLM.
+   - Ranking candidate memories by relevance score (`sorted(..., key=lambda ..., reverse=True)`)
+     and greedily packing as many as fit inside a `max_tokens` context budget.
+
+WHY IT MATTERS:
+LLMs communicate tool calls in JSON and operate under strict token limits. Knowing how to
+parse JSON, filter/extract fields with comprehensions, and rank memories by score keeps
+your agent both reliable and cost-efficient.
+
+HOW IT WORKS:
+1. `estimate_tokens()` uses an inline conditional to return `0` for blank strings or `>= 1`.
+2. `select_memories_within_budget()` sorts a new list highest-score-first using `lambda`,
+   then greedily adds items while `used_tokens + cost <= max_tokens`.
+3. `json.dumps(..., indent=2)` formats the selected memories into readable JSON output.
 
 Run this file:
     python module_02_data_structures_and_tool_memory/lessons/lesson_06_comprehensions_json_and_context_windows/example_06.py
@@ -44,6 +57,7 @@ def select_memories_within_budget(
 
 
 def main() -> None:
+    """Entry point demonstrating comprehensions, JSON parsing, and token budgeting."""
     # ------------------------------------------------------------------
     # PART A: Simple Python Basics (Comprehension, json.loads, sorted)
     # ------------------------------------------------------------------

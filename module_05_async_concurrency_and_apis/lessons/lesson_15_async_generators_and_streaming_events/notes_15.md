@@ -26,8 +26,7 @@
 ## Part 1: Core Python — Every Concept & Syntax Used in Lesson 15
 
 ### 1.1 Synchronous Generators (`yield`) & Lazy Iteration
-A normal function using `return [1, 2, 3]` must finish computing every element and allocate the full list before the caller receives anything.
-A **generator function** uses **`yield`** to emit one item at a time and suspend its execution state until the next item is requested:
+A normal function using `return [1, 2, 3]` must finish computing every element and allocate the full list before the caller receives anything. A **generator function** uses **`yield`** to emit one item at a time and suspend its execution state until the next item is requested:
 
 ```python
 def step_counter(limit: int):
@@ -58,34 +57,34 @@ async def stream_words(words: list[str]) -> AsyncIterator[str]:
 async def demo() -> None:
     async for token in stream_words(["Agent", "is", "ready"]):
         print(token, end=" ", flush=True)
+
+asyncio.run(demo())
 ```
 
 Notice that `-> AsyncIterator[str]` tells callers (and type checkers) two things:
 1. You do **not** `await stream_words(...)` once to get a list—calling `stream_words(...)` returns an async iterator directly.
-2. You iterate over it with **`async for token in stream_words(...):`**.
+2. You iterate over it with **`async for token in stream_words(...):`** inside an `async def` function.
 
 ### 1.3 Async List Comprehensions (`[tok async for tok in ...]`)
-Just like `[x for x in items]` builds a list from a regular loop, Python supports **async comprehensions** inside `async def` functions to collect an entire `AsyncIterator` into a list in one readable expression:
+Just like `[x for x in items]` builds a list from a regular loop, Python supports **async comprehensions** inside `async def` functions to collect an entire `AsyncIterator` into a `list` in one readable expression:
 
 ```python
 collected = [tok async for tok in stream_tokens("Agent streaming works")]
 # Result: ["Agent", "streaming", "works"]
 ```
 
-You will see this exact expression in `exercise_15.py`'s self-check assertion!
-
 ### 1.4 The `if False: yield ""` Typing Pattern in Unimplemented Exercises
-Look at lines 42–61 of `exercise_15.py`:
+In `exercise_15.py`, you will see an unusual-looking stub inside `stream_tokens`:
 ```python
 async def stream_tokens(text: str) -> AsyncIterator[str]:
     if False:  # Keeps Python's async generator type hint happy before you implement it
         yield ""
     raise NotImplementedError("Implement stream_tokens()")
 ```
-Why is that seemingly strange `if False: yield ""` there?
+Why is `if False: yield ""` there?
 - Python decides at **compile time** whether an `async def` is a **coroutine** (returns a single value via `await fn()`) or an **async generator** (returns an `AsyncIterator` for `async for`) by scanning its body for the `yield` keyword.
-- Without `yield` anywhere in the body, `async def stream_tokens(...) -> AsyncIterator[str]: raise NotImplementedError(...)` triggers a type-checker error AND makes `[tok async for tok in stream_tokens(...)]` fail with `TypeError: 'async for' requires an object with __aiter__ method, got coroutine` before `NotImplementedError` even runs cleanly as a generator!
-- Putting `yield ""` inside `if False:` is never executed at runtime, yet tells Python *"this function is an async generator"* so calling it produces an async generator whose body raises `NotImplementedError` as soon as iteration starts. Once you add your real `yield word` loop, delete `if False: yield ""`.
+- Without `yield` anywhere in the body, `[tok async for tok in stream_tokens(...)]` fails with `TypeError: 'async for' requires an object with __aiter__ method, got coroutine` before `NotImplementedError` even runs cleanly as a generator!
+- Putting `yield ""` inside `if False:` is never executed at runtime, yet tells Python *"this function is an async generator"*. Once you add your real `yield word` loop, delete `if False: yield ""`.
 
 ### 1.5 Server-Sent Events (SSE) Protocol & String Parsing
 Almost every LLM streaming HTTP API (OpenAI, Gemini, Anthropic, FastAPI `StreamingResponse`) sends chunks over a single long-lived HTTP response formatted as **Server-Sent Events (SSE)**:
@@ -105,88 +104,108 @@ To parse one raw SSE line safely:
 2. **Filter non-data lines:** `if not clean.startswith("data:"): return None` ignores empty separator lines (`""`) and `: keep-alive` comment lines.
 3. **Slice past `"data:"`:** `payload = clean[len("data:"):].strip()` uses `len("data:")` (`5`) instead of a hardcoded magic number to extract everything after `"data:"` and trim any space after the colon.
 4. **Check for empty payload or `[DONE]`:** `if not payload or payload == "[DONE]": return None`.
-5. **Decode JSON:** `json.loads(payload)` turns the JSON string into a Python `dict`. (Notice `dict[str, str] | None` in `example_15.py` vs `dict[str, object] | None` in `exercise_15.py`, where `"idx": 0` has an `int` value—`object` covers any JSON value type.)
+5. **Decode JSON:** `json.loads(payload)` turns the JSON string into a Python `dict`. (Notice `dict[str, str] | None` vs. `dict[str, object] | None` when JSON values can be integers like `"idx": 0`.)
 
 ---
 
 ## Part 2: Agentic AI Concepts Explained Simply
 
 ### 2.1 Streaming UX & Perceived Latency
-Suppose an enterprise multi-step agent spends:
-- `1.5s` planning steps,
-- `2.0s` running diagnostic tools, and
-- `3.0s` generating a detailed final explanation.
+Suppose an enterprise multi-step agent spends `1.5s` planning steps, `2.0s` running diagnostic tools, and `3.0s` generating a detailed final explanation. If the backend waits until the entire `6.5s` run finishes and returns one JSON blob via `return`, the user stares at a blank spinner for 6.5 seconds and thinks the app froze.
 
-If the backend waits until the entire `6.5s` run finishes and returns one JSON blob via `return`, the user stares at a blank spinner for 6.5 seconds and thinks the app crashed.
+By wrapping the agent loop in an async generator (`AsyncIterator[dict[str, str]]`), the UI updates continuously from millisecond 1—showing `"thinking"`, `"tool_start"`, `"tool_result"`, `"token"` chunks, and `"done"`.
 
-### 2.2 Typed Agent Event Streams (`thinking` -> `tool_start` -> `tool_result` -> `token` -> `done`)
-By wrapping the agent loop in an async generator (`AsyncIterator[dict[str, str]]`) and streaming events over SSE, the UI updates continuously from millisecond 1:
-1. `{"event": "thinking", ...}` -> UI shows *"Planning steps..."* immediately (`< 50ms`).
-2. `{"event": "tool_start", "tool": "search_runbook"}` -> UI displays a live tool activity badge.
-3. `{"event": "tool_result", ...}` -> Observability logs capture intermediate tool evidence as it happens.
-4. `{"event": "token", "text": "..."}` -> Words appear token-by-token as the LLM generates them, while the client collects chunks into `tokens` and joins them with `"".join(tokens)`.
-5. `{"event": "done", "status": "completed"}` -> Client closes the stream cleanly.
+#### Example 1: Live Agent Event Stream (`async for` + `"".join(tokens)`)
+```python
+import asyncio
+from typing import AsyncIterator
 
----
+async def stream_agent(goal: str) -> AsyncIterator[dict[str, str]]:
+    yield {"event": "thinking", "detail": goal}
+    await asyncio.sleep(0.01)
+    yield {"event": "tool_start", "tool": "search_kb"}
+    await asyncio.sleep(0.01)
+    for tok in ["Check ", "DB ", "pool."]:
+        await asyncio.sleep(0.01)
+        yield {"event": "token", "text": tok}
+    yield {"event": "done", "status": "ok"}
 
-## Part 3: Line-by-Line Walkthrough of `example_15.py`
+async def consume() -> None:
+    tokens: list[str] = []
+    async for ev in stream_agent("Fix timeout"):
+        if ev["event"] == "token":
+            tokens.append(ev["text"])
+        else:
+            print("EVENT:", ev)
+    print("FINAL:", "".join(tokens))
 
-Open [example_15.py](example_15.py) and trace every section:
-
-1. **Imports (Lines 13–15):**
-   - `asyncio` for event loop and non-blocking sleeps; `json` for decoding SSE JSON strings; `AsyncIterator` from `typing` for annotating the async generator.
-2. **Synchronous Generator (`sync_step_numbers`, Lines 18–22):**
-   - Loops `1..limit` and `yield`s one integer per step.
-3. **SSE Line Parser (`parse_sse_line`, Lines 25–40):**
-   - Return type `dict[str, str] | None`.
-   - Line 31: `stripped = line.strip()`.
-   - Lines 32–34: Returns `None` if `stripped` does not start with `"data:"`.
-   - Line 36: Slices past `"data:"` (`stripped[len("data:") :].strip()`).
-   - Lines 37–39: Returns `None` for empty payloads or `"[DONE]"`.
-   - Line 40: Returns `dict(json.loads(payload))`.
-4. **Async Agent Event Stream (`stream_agent_run`, Lines 43–58):**
-   - Annotated `-> AsyncIterator[dict[str, str]]`.
-   - Yields `"thinking"`, sleeps `0.02s`, yields `"tool_start"`, sleeps `0.03s`, yields `"tool_result"`, loops through 5 token chunks (`await asyncio.sleep(0.01)` + `yield {"event": "token", "text": token}`), and finishes by yielding `"done"`.
-5. **Part A & Part B in `main()` (Lines 61–85):**
-   - Line 68: `list(sync_step_numbers(3))` materializes `[1, 2, 3]`.
-   - Lines 69–70: Demonstrates `parse_sse_line` on a valid token line and on `"data: [DONE]"`.
-   - Lines 76–85: Initializes `tokens: list[str] = []`, iterates `async for ev in stream_agent_run("Fix connection timeout"):`, appends `ev["text"]` for `"token"` events, prints all status/tool events immediately, and prints `"".join(tokens)` at the end.
-6. **Entry Point (Lines 88–89):**
-   - `if __name__ == "__main__": asyncio.run(main())`.
-
----
-
-## Part 4: Step-by-Step Guide for `exercise_15.py`
-
-Open [exercise_15.py](exercise_15.py) and complete the two functions while keeping signatures and `run_checks()` intact:
-
-1. **`parse_sse_data(line: str) -> dict[str, object] | None` (Lines 20–39):**
-   ```python
-   clean = line.strip()
-   if not clean.startswith("data:"):
-       return None
-   payload = clean[len("data:"):].strip()
-   if not payload or payload == "[DONE]":
-       return None
-   return json.loads(payload)
-   ```
-   - Checks 1–2 (lines 67–71) verify `""`, `": keep-alive"`, and `"data: [DONE]"` all return `None`, while `'data: {"token": "hi", "idx": 0}'` returns `{"token": "hi", "idx": 0}`.
-
-2. **`stream_tokens(text: str) -> AsyncIterator[str]` (Lines 42–61):**
-   - Delete both the `if False: yield ""` stub and `raise NotImplementedError(...)`.
-   - Split `text` on whitespace with `text.split()`, sleep briefly, and `yield` each word:
-     ```python
-     for word in text.split():
-         await asyncio.sleep(0.005)
-         yield word
-     ```
-   - Check 3 (lines 74–75) runs the async comprehension `[tok async for tok in stream_tokens("Agent streaming works")]` and asserts `["Agent", "streaming", "works"]`.
-
-Run both files from the repository root:
-```bash
-python module_05_async_concurrency_and_apis/lessons/lesson_15_async_generators_and_streaming_events/example_15.py
-python module_05_async_concurrency_and_apis/lessons/lesson_15_async_generators_and_streaming_events/exercise_15.py
+asyncio.run(consume())
 ```
+**Output:**
+```text
+EVENT: {'event': 'thinking', 'detail': 'Fix timeout'}
+EVENT: {'event': 'tool_start', 'tool': 'search_kb'}
+EVENT: {'event': 'done', 'status': 'ok'}
+FINAL: Check DB pool.
+```
+
+### 2.2 Consuming Raw LLM SSE Streams Safely
+When an agent client reads raw lines from an LLM streaming endpoint, it receives blank lines, `: keep-alive` heartbeats, JSON `data:` chunks, and a final `data: [DONE]` marker. Filtering those with a dedicated SSE parser keeps the streaming loop clean and crash-proof.
+
+#### Example 2: Parsing an SSE Stream into Clean Token Output
+```python
+import asyncio
+import json
+from typing import AsyncIterator
+
+def parse_sse(line: str) -> dict[str, str] | None:
+    clean = line.strip()
+    if not clean.startswith("data:"):
+        return None
+    payload = clean[len("data:"):].strip()
+    if not payload or payload == "[DONE]":
+        return None
+    return dict(json.loads(payload))
+
+async def fake_http_sse() -> AsyncIterator[str]:
+    raw_lines = [
+        ": keep-alive",
+        "",
+        'data: {"token": "Scale "}',
+        'data: {"token": "replicas."}',
+        "data: [DONE]",
+    ]
+    for line in raw_lines:
+        await asyncio.sleep(0.005)
+        yield line
+
+async def read_stream() -> None:
+    chunks = []
+    async for raw in fake_http_sse():
+        parsed = parse_sse(raw)
+        if parsed is not None:
+            chunks.append(parsed["token"])
+    print("Reassembled:", "".join(chunks))
+
+asyncio.run(read_stream())
+```
+**Output:**
+```text
+Reassembled: Scale replicas.
+```
+
+---
+
+## Practice: Run the Example & Exercise
+
+1. **Run the worked example** to see synchronous generators, SSE parsing, and a live `stream_agent_run` event stream:
+   ```bash
+   python module_05_async_concurrency_and_apis/lessons/lesson_15_async_generators_and_streaming_events/example_15.py
+   ```
+2. **Complete the exercise** by opening `exercise_15.py` and implementing `parse_sse_data` and `stream_tokens` (removing `if False: yield ""` once your real `yield` loop is in place), then run its self-checks:
+   ```bash
+   python module_05_async_concurrency_and_apis/lessons/lesson_15_async_generators_and_streaming_events/exercise_15.py
+   ```
 
 ---
 

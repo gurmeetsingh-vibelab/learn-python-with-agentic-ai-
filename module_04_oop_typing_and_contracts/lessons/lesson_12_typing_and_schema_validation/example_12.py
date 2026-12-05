@@ -1,11 +1,23 @@
 """Lesson 12 Example: Runtime Schema Validation & LLM Self-Correction Loop.
 
-What this script demonstrates:
-- Part A: Why static type hints (`Literal[...]`) do NOT enforce rules at runtime,
-          how Python's `bool` is a subclass of `int` (`isinstance(True, int) == True`),
-          and how explicit runtime validators catch invalid enum values cleanly.
-- Part B: Running an LLM self-correction loop that catches `JSONDecodeError` /
-          `ValueError` and feeds the exact validation error back into the next turn.
+WHAT WE ARE BUILDING:
+1. Part A proves why static type hints (`Literal[...]`) do NOT enforce rules at runtime,
+   demonstrates Python's `bool`-as-`int` trap (`isinstance(True, int) == True`), and
+   shows how explicit runtime validators catch invalid enum values cleanly.
+2. Part B runs a bounded LLM self-correction loop that catches `JSONDecodeError` /
+   `ValueError` and feeds the exact validation error back into the next turn.
+
+WHY IT MATTERS:
+LLMs occasionally emit malformed JSON, out-of-range numbers (`confidence: 1.8`), or
+unsupported enum strings (`action: "delete_all"`). Runtime validation gates catch
+those mistakes before any tool executes and let the model repair its own output.
+
+HOW IT WORKS:
+- `json.loads()` parses raw text into Python dicts/lists/primitives.
+- `isinstance(confidence, bool)` runs BEFORE `isinstance(confidence, (int, float))`
+  so `True` is never silently converted into `1.0`.
+- `enumerate(..., start=1)` numbers retry attempts from 1, and `{feedback!r}` prints
+  the exact string (including quotes around `''`) for clear debugging.
 
 Run this file:
     python module_04_oop_typing_and_contracts/lessons/lesson_12_typing_and_schema_validation/example_12.py

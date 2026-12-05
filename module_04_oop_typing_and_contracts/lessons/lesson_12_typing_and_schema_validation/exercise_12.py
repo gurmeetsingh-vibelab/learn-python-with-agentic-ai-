@@ -1,10 +1,20 @@
 """Lesson 12 Exercise: Validate Structured Refund Tool Arguments.
 
-Goal:
-Practice writing a runtime schema validator that checks dictionary keys, types
-(remembering `bool` is a subclass of `int`!), numeric bounds, and allowed enum values.
+WHAT YOU ARE BUILDING:
+`validate_refund_request(payload)` — a runtime schema validator for a billing refund tool
+that checks types, rejects `bool` values disguised as numbers, enforces `0.0 < amount <= 500.0`,
+validates allowed enum strings, and normalizes whitespace.
 
-How to solve:
+WHY IT MATTERS:
+If an LLM outputs `{"amount_usd": true}`, forgetting `isinstance(amount, bool)` lets
+`float(True)` silently issue a `$1.00` refund! Strict runtime gates prevent bad tool calls.
+
+HOW THE TESTS WORK:
+`run_checks()` tests one valid input (checking `" ORD-101 "` trims to `"ORD-101"` and
+`49` normalizes to `49.0`) plus 5 invalid cases (whitespace-only `order_id`, `True` for
+`amount_usd`, `650` over limit, `0` non-positive, and `"changed_mind"` invalid enum).
+
+HOW TO SOLVE:
 1. Replace `raise NotImplementedError(...)` inside `validate_refund_request`
    with your validation logic.
 2. Run this file to verify:

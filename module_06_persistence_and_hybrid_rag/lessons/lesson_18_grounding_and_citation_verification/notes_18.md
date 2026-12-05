@@ -15,18 +15,21 @@
 | **Set Difference (`-`)** | `A - B` returns elements present in set `A` that are **not** in set `B`—ideal for spotting fabricated citation IDs. | `{"doc_1", "doc_99"} - {"doc_1", "doc_2"}` -> `{"doc_99"}` |
 | **Set Subset (`<=`)** | `A <= B` checks whether every element in `A` also exists in `B` (equivalent to `not (A - B)`). | `{"doc_1"} <= {"doc_1", "doc_2"}` -> `True` |
 | **Set Intersection (`&`)** | `A & B` returns only elements present in **both** set `A` and set `B`—used to measure shared grounding vocabulary. | `{"refunds", "days"} & {"refunds", "auto"}` -> `{"refunds"}` |
-| **Order-Preserving Deduplication** | Removing duplicates by tracking seen items in a `set` while appending unseen items to a `list` (unlike `list(set(x))`, which scrambles order). | `if cid not in seen: seen.add(cid); ordered.append(cid)` |
+| **`set()` vs `{}`** | In Python, `{}` creates an empty **`dict`**, so an empty set **must** be created with `set()`. | `seen: set[str] = set()` |
+| **Order-Preserving Deduplication** | Removing duplicates by tracking seen items in a `set` (`seen.add(cid)`) while appending unseen items to a `list` (unlike `list(set(x))`, which scrambles order). | `if cid not in seen: seen.add(cid); ordered.append(cid)` |
 | **Lexical Grounding** | Checking that a draft answer shares real content words with the actual chunks it cites, catching valid-looking tags attached to unrelated claims. | `len(answer_words & cited_words) >= 2` |
 | **`dict.keys()` & `sorted()`** | `.keys()` exposes all chunk IDs in `retrieved_chunks`; `sorted(...)` turns an unordered `set` into a deterministic alphabetically sorted `list`. | `sorted(set(cited) - set(retrieved_chunks.keys()))` |
 | **`tuple[bool, str]` & `set[str]`** | Type hints: `tuple[bool, str]` means a 2-item `(ok, message)` verdict pair; `set[str]` means an unordered collection of unique strings. | `def verify_citations(...) -> tuple[bool, str]:` |
 | **`UPPER_SNAKE_CASE` Constant** | Python naming convention for module-level constants whose value should never be reassigned at runtime. | `CITATION_RE = re.compile(...)` |
+| **F-Strings (`f"..."`)** | Formatted string literals that embed Python expressions inside `{...}` directly in a string. | `f"Fabricated citations: {sorted(unknown)}"` |
 
 ---
 
 ## Part 1: Core Python — Every Concept & Syntax Used in Lesson 18
 
 ### 1.1 Dissecting the Citation Regex (`re.compile`, `r"..."`, `\[`, `(...)`)
-Regular expressions (**regex**) let you extract structured tags from free-form LLM text. Let's read every character of `CITATION_RE` left to right:
+Regular expressions (**regex**) let you extract structured tags like `[doc_1]` from free-form LLM text. Let's read every single character of `CITATION_RE` from left to right:
+
 ```python
 import re
 
@@ -34,18 +37,20 @@ CITATION_RE = re.compile(r"\[([a-zA-Z0-9_]+)\]")
 text = "Enable retries [doc_1] and verify limits [doc_99]."
 print(CITATION_RE.findall(text))  # ['doc_1', 'doc_99']
 ```
-1. **`r"..."` (Raw string):** In ordinary strings, Python treats `\n` as a newline and `\t` as a tab. Putting `r` before the quotes disables Python's string escaping so backslashes reach the `re` engine intact.
-2. **`\[` and `\]` (Escaped brackets):** In regex syntax, `[abc]` means *"match `a`, `b`, or `c`"*. Putting `\` in front tells regex *"match a literal `[` or `]` character."*
-3. **`(...)` (Capture group):** Without parentheses, `r"\[[a-zA-Z0-9_]+\]"` returns `['[doc_1]', '[doc_99]']` (including brackets). Wrapping the inner pattern in `(...)` tells `.findall()` to return **only** the captured IDs: `['doc_1', 'doc_99']`.
-4. **`[a-zA-Z0-9_]+`**: Matches 1 or more (`+`) letters (`a-z`, `A-Z`), digits (`0-9`), or underscores (`_`).
-5. **`re.compile(...)`**: Compiles the pattern once into `CITATION_RE` so calling `CITATION_RE.findall(text)` inside a loop or verifier function avoids re-parsing the regex every call.
 
-### 1.2 Deduplicating While Preserving First-Seen Order
+1. **`r"..."` (Raw string):** In ordinary Python strings, `\n` means newline and `\t` means tab, and `\[` triggers a `SyntaxWarning` in modern Python. Putting `r` before the quotes disables Python's string escaping so backslashes reach the `re` engine intact.
+2. **`\[` and `\]` (Escaped square brackets):** In regex syntax, unescaped `[abc]` means *"match any one character from `a`, `b`, or `c`."* Putting `\` in front tells regex *"match a literal `[` or `]` character."*
+3. **`(...)` (Capture group):** Without parentheses, `r"\[[a-zA-Z0-9_]+\]"` would return `['[doc_1]', '[doc_99]']` (including the brackets). Wrapping the inner pattern in `(...)` tells `.findall()` to return **only** the captured IDs: `['doc_1', 'doc_99']`.
+4. **`[a-zA-Z0-9_]+`**: A character class matching 1 or more (`+`) uppercase/lowercase letters (`a-z`, `A-Z`), digits (`0-9`), or underscores (`_`).
+5. **`re.compile(...)`**: Compiles the pattern once at module load time into `CITATION_RE` (`UPPER_SNAKE_CASE` convention for constants) so repeated `.findall(text)` calls don't re-parse the regex string.
+
+### 1.2 Deduplicating While Preserving First-Seen Order (`set()` vs `{}`)
 Suppose an answer says `"See [doc_2], [doc_1], and again [doc_2]."`:
-- `set(matches)` removes the duplicate `"doc_2"`, **but sets have no guaranteed order**—`list(set(matches))` could return `['doc_1', 'doc_2']` instead of `['doc_2', 'doc_1']`!
+- `set(matches)` removes the duplicate `"doc_2"`, **but Python sets have no guaranteed order**—`list(set(matches))` could return `['doc_1', 'doc_2']` instead of `['doc_2', 'doc_1']`!
 - To keep **first-seen order**, pair a fast `seen` set with an `ordered` list:
+
 ```python
-seen: set[str] = set()       # Note: `{}` creates an empty dict, so an empty set MUST use `set()`!
+seen: set[str] = set()       # `{}` creates an empty dict, so an empty set MUST use `set()`!
 ordered: list[str] = []
 for cid in CITATION_RE.findall(text):
     if cid not in seen:      # `in` on a set is O(1) instant lookup
@@ -55,7 +60,8 @@ for cid in CITATION_RE.findall(text):
 ```
 
 ### 1.3 Set Operations: Difference (`-`), Subset (`<=`), and Intersection (`&`)
-Python `set` objects model mathematical sets cleanly:
+Python `set` objects model mathematical sets directly:
+
 ```python
 cited = {"doc_1", "doc_99"}
 retrieved = {"doc_1", "doc_2"}
@@ -69,20 +75,23 @@ all_valid = cited <= retrieved         # False (because 'doc_99' is missing)
 # 3. Set intersection (`&`): elements present in BOTH sets
 shared = {"refunds", "days"} & {"refunds", "approved", "days"}  # {'refunds', 'days'}
 ```
-Notice why `sorted(set(cited) - set(retrieved_chunks.keys()))` uses **`sorted(...)`**: printing a raw `set` can display items in arbitrary hash order, whereas `sorted(...)` always returns a predictable `list[str]` (great for clean logs and reliable unit tests!).
+
+Notice why `sorted(set(cited) - set(retrieved_chunks.keys()))` wraps the difference in **`sorted(...)`**: printing a raw `set` can display items in arbitrary hash order, whereas `sorted(...)` always returns a deterministic `list[str]` (essential for clean logs and reliable unit tests).
 
 ### 1.4 Lightweight Lexical Grounding (`{4,}`, Generator Join, Subtracting Tags)
-Look closely at lines 47–53 of `example_18.py`:
+Look closely at how `verify_grounded_answer` checks whether an answer's claims actually match the text of the chunks it cited:
+
 ```python
 cited_text = " ".join(retrieved_chunks[cid].lower() for cid in set(cited))
 cited_words = set(re.findall(r"[a-z0-9_]{4,}", cited_text))
 answer_words = set(re.findall(r"[a-z0-9_]{4,}", answer.lower())) - set(cited)
 overlap = answer_words & cited_words
 ```
+
 Every detail here serves a specific purpose:
 - **`set(cited)` in the generator**: Ensures each cited chunk is concatenated once even if the answer cites `[doc_1]` three times.
-- **`{4,}` quantifier**: Matches only tokens of length `>= 4` (`"refunds"`, `"within"`, `"days"`), automatically ignoring short glue words (`"is"`, `"to"`, `"the"`, `"are"`).
-- **`- set(cited)` on `answer_words`**: Strips citation IDs like `"doc_1"` out of `answer_words` (if a chunk's text happened to mention `"doc_1"`, we shouldn't count the tag itself as evidence!).
+- **`{4,}` quantifier**: Matches only tokens of length `>= 4` (`"refunds"`, `"within"`, `"days"`), automatically filtering out tiny glue words (`"is"`, `"to"`, `"the"`, `"are"`).
+- **`- set(cited)` on `answer_words`**: Strips citation IDs like `"doc_1"` out of `answer_words` so the citation tag itself never counts as evidence.
 - **`len(overlap) < 2`**: Requires at least 2 shared 4+ character content words between the answer and its cited chunks.
 
 ### 1.5 Tuple Unpacking & Return Type `tuple[bool, str]`
@@ -101,71 +110,99 @@ Even when you pass real retrieved chunks into an LLM's context window, unguarded
 2. **Fabricated citations (Hallucinated IDs):** *"According to policy [doc_99], refunds take 90 days."* — `[doc_99]` was invented by the LLM and never appeared in `retrieved_chunks`!
 3. **Mismatched / ungrounded citations (Real ID, fake claim):** *"Bananas grow in tropical climates [doc_1]."* — `[doc_1]` is a real retrieved ID (about refunds), but the claim has zero grounding in `[doc_1]`'s text!
 
-### 2.2 The Deterministic Citation Verifier Gate
-In legal, healthcare, finance, and support agents, you never trust an LLM to grade its own homework blindly. Instead, you place a **fast, deterministic Python verifier gate** right before returning the draft response to the user:
-- **Cost:** Microseconds of CPU time and zero extra LLM tokens.
-- **Action on pass (`ok=True`):** Deliver the verified answer with clickable citations.
-- **Action on fail (`ok=False`):** Either feed the exact rejection reason (`verdict`) back to the LLM for one strict regeneration attempt, or safely refuse / escalate to a human.
+### 2.2 Example 1: Deterministic 3-Gate Citation Verifier
+In legal, healthcare, finance, and support agents, you never trust an LLM to grade its own homework blindly. Instead, you place a **fast, deterministic Python verifier gate** right before returning the draft response:
 
----
+```python
+import re
 
-## Part 3: Line-by-Line Walkthrough of `example_18.py`
+CITATION_RE = re.compile(r"\[([a-zA-Z0-9_]+)\]")
 
-Open [example_18.py](example_18.py) and trace its execution:
+def verify(answer: str, chunks: dict[str, str]) -> tuple[bool, str]:
+    cited = CITATION_RE.findall(answer)
+    if not cited:
+        return (False, "REJECTED: Missing citations")
+    invalid = sorted(set(cited) - set(chunks.keys()))
+    if invalid:
+        return (False, f"REJECTED: Fabricated IDs {invalid}")
+    cited_text = " ".join(chunks[cid].lower() for cid in set(cited))
+    cited_words = set(re.findall(r"[a-z0-9_]{4,}", cited_text))
+    answer_words = set(re.findall(r"[a-z0-9_]{4,}", answer.lower())) - set(cited)
+    overlap = answer_words & cited_words
+    if len(overlap) < 2:
+        return (False, "REJECTED: Ungrounded claim")
+    return (True, f"VERIFIED ({len(overlap)} shared terms)")
 
-1. **Lines 14–22 (Setup & Compiled Regex):** Imports `re` and compiles `CITATION_RE = re.compile(r"\[([a-zA-Z0-9_]+)\]")` once at module load time.
-2. **Lines 25–27 (`extract_citations`):** Calls `CITATION_RE.findall(text)` to return all citation IDs found inside `[...]`.
-3. **Lines 30–57 (`verify_grounded_answer`):**
-   - **Gate 1 (Lines 36–38):** Extracts `cited`; if empty (`if not cited`), returns `(False, "REJECTED: Answer contains no citations.")`.
-   - **Gate 2 (Lines 41–43):** Computes `invalid = sorted(set(cited) - set(retrieved_chunks.keys()))`; if non-empty, returns `(False, f"REJECTED: Fabricated citation IDs {invalid}.")`.
-   - **Gate 3 (Lines 47–55):** Joins cited chunks, extracts 4+ char tokens into `cited_words` and `answer_words` (minus `set(cited)`), intersects them with `&`, and rejects if `len(overlap) < 2`.
-   - **Line 57 (Pass):** Returns `(True, f"VERIFIED (citations={sorted(set(cited))}, shared_terms={len(overlap)})")`.
-4. **Lines 65–70 (`Part A — Simple Regex & Set Basics`):**
-   - Extracts `['doc_1', 'doc_99']` from `"Enable retries [doc_1] and verify limits [doc_99]."`.
-   - Prints `Unknown tags  : {'doc_99'}` via `set(found) - {"doc_1", "doc_2"}`.
-5. **Lines 75–91 (`Part B — Citation Verifier Gate`):**
-   - Evaluates 4 candidate answers against `chunks` (`doc_1` and `doc_2`):
-     1. `"Refunds up to $100 are auto-approved within 14 days [doc_1]."` -> `VERIFIED (citations=['doc_1'], shared_terms=5)`
-     2. `"Refunds are always approved immediately."` -> `REJECTED: Answer contains no citations.`
-     3. `"According to policy [doc_99], refunds take 90 days."` -> `REJECTED: Fabricated citation IDs ['doc_99'].`
-     4. `"Bananas grow in tropical climates [doc_1]."` -> `REJECTED: Answer is not grounded in cited chunk evidence.`
-
----
-
-## Part 4: Step-by-Step Guide for `exercise_18.py`
-
-Open [exercise_18.py](exercise_18.py) and implement the two functions:
-
-1. **`extract_citations(text: str) -> list[str]`**
-   - Extract matches with `re.findall(r"\[([a-zA-Z0-9_]+)\]", text)`.
-   - Deduplicate while keeping order of first appearance:
-     ```python
-     seen: set[str] = set()
-     ordered: list[str] = []
-     for cid in re.findall(r"\[([a-zA-Z0-9_]+)\]", text):
-         if cid not in seen:
-             seen.add(cid)
-             ordered.append(cid)
-     return ordered
-     ```
-2. **`verify_citations(answer: str, retrieved_ids: set[str]) -> tuple[bool, str]`**
-   - Call `cited = extract_citations(answer)`.
-   - If `not cited`: return `(False, "Missing citations")`.
-   - Compute `unknown = set(cited) - retrieved_ids` (note `retrieved_ids` is already a `set[str]`, unlike `example_18.py`'s `dict`!).
-   - If `unknown`: return `(False, f"Fabricated citations: {sorted(unknown)}")`.
-   - Otherwise return `(True, "OK")`.
-3. **What `run_checks()` verifies:**
-   - `"See [doc_2], [doc_1], and again [doc_2]."` -> `["doc_2", "doc_1"]` (deduplicated, order kept).
-   - `"No tags here."` -> `[]`.
-   - Valid `[doc_1]` against `{"doc_1", "doc_2"}` -> `(True, "OK")`.
-   - Missing citations -> `ok2 is False` and `"Missing"` in message.
-   - Fabricated `[doc_9]` -> `ok3 is False` and `"doc_9"` in message.
-
-Run both files to verify:
-```bash
-python module_06_persistence_and_hybrid_rag/lessons/lesson_18_grounding_and_citation_verification/example_18.py
-python module_06_persistence_and_hybrid_rag/lessons/lesson_18_grounding_and_citation_verification/exercise_18.py
+chunks = {"doc_1": "Enterprise refunds over $100 require finance manager approval."}
+for draft in [
+    "Enterprise refunds over $100 require finance manager approval [doc_1].",
+    "Enterprise refunds are instant [doc_99].",
+    "The weather is sunny today [doc_1].",
+]:
+    print(verify(draft, chunks))
 ```
+
+Output:
+```text
+(True, 'VERIFIED (7 shared terms)')
+(False, "REJECTED: Fabricated IDs ['doc_99']")
+(False, 'REJECTED: Ungrounded claim')
+```
+
+### 2.3 Example 2: Self-Correction Retry Loop When a Draft Fails Verification
+When the verifier rejects a draft (`ok=False`), a production agent feeds the exact rejection reason (`feedback`) back to the LLM for one strict regeneration attempt before refusing or escalating:
+
+```python
+import re
+
+CITATION_RE = re.compile(r"\[([a-zA-Z0-9_]+)\]")
+
+def gate(answer: str, retrieved: set[str]) -> tuple[bool, str]:
+    cited = CITATION_RE.findall(answer)
+    if not cited:
+        return (False, "Add at least one [chunk_id] citation.")
+    unknown = sorted(set(cited) - retrieved)
+    if unknown:
+        return (False, f"Remove unknown citations: {unknown}")
+    return (True, "OK")
+
+retrieved = {"policy_0", "runbook_1"}
+drafts = [
+    "Restart edge workers when ERR_503 spikes.",
+    "Restart edge workers when ERR_503 spikes [runbook_1].",
+]
+for attempt, draft in enumerate(drafts, start=1):
+    ok, feedback = gate(draft, retrieved)
+    print(f"Attempt {attempt}: ok={ok} | {feedback}")
+    if ok:
+        print("Final answer:", draft)
+        break
+```
+
+Output:
+```text
+Attempt 1: ok=False | Add at least one [chunk_id] citation.
+Attempt 2: ok=True | OK
+Final answer: Restart edge workers when ERR_503 spikes [runbook_1].
+```
+
+---
+
+## Practice: Run the Example & Exercise
+
+1. **Run the complete worked example** (regex extraction, set difference, and the 3-gate anti-hallucination verifier):
+   ```bash
+   python module_06_persistence_and_hybrid_rag/lessons/lesson_18_grounding_and_citation_verification/example_18.py
+   ```
+   Observe how Part A extracts `[doc_1]` and `[doc_99]` and flags `{'doc_99'}`, while Part B tests 4 candidate answers through all 3 verification gates.
+
+2. **Complete the exercise** in [exercise_18.py](exercise_18.py):
+   - Implement `extract_citations(text)` to extract unique `[chunk_id]` tags while preserving first-seen order (`seen` set + `ordered` list).
+   - Implement `verify_citations(answer, retrieved_ids)` to reject missing citations and fabricated IDs using set difference (`-`).
+   - Verify your solution with the built-in `assert` checks:
+     ```bash
+     python module_06_persistence_and_hybrid_rag/lessons/lesson_18_grounding_and_citation_verification/exercise_18.py
+     ```
 
 ---
 

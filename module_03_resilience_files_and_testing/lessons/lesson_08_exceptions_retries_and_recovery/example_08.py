@@ -1,9 +1,24 @@
-"""Lesson 08 Example: Exceptions & Retries -> Resilient Agent Tool Execution.
+"""Lesson 08 Example: Exceptions, Retries & Resilient Agent Tool Execution.
 
-What this script demonstrates:
-- Part A: `try / except / else` safe division returning `float | None`.
-- Part B: Selective retry wrapper (`Callable[[], str]`) retrying transient `TimeoutError`
-          while failing fast on permanent `PermissionError`, plus `nonlocal` state.
+WHAT WE ARE BUILDING:
+A two-part demonstration of Python exception handling and resilient tool execution:
+  - Part A: `safe_divide(a, b)` using `try / except / else` and a `float | None`
+            union return type.
+  - Part B: `call_tool_with_retry(tool_fn, max_attempts)` that retries transient
+            `TimeoutError` failures while failing fast on permanent `PermissionError`.
+
+WHY IT MATTERS:
+External APIs and tools fail unpredictably in production. An agent must never crash
+with an unhandled traceback—instead, it retries temporary blips (`TimeoutError`),
+fails fast on permanent errors (`PermissionError`), and returns a structured
+observation string so the LLM can recover or explain the outage.
+
+HOW IT WORKS:
+1. `try / except / else` keeps the risky operation isolated and runs `else:` only
+   when zero exceptions occurred.
+2. `Callable[[], str]` types any zero-argument tool function returning a string.
+3. `nonlocal call_count` lets the nested `flaky_metrics_api()` function increment a
+   counter defined in `main()`'s enclosing scope.
 
 Run this file:
     python module_03_resilience_files_and_testing/lessons/lesson_08_exceptions_retries_and_recovery/example_08.py
@@ -12,19 +27,20 @@ Run this file:
 from typing import Callable
 
 
-# `float | None` is a union type hint: returns a `float` OR `None`.
+# `float | None` is a union type hint: returns either a `float` OR `None`.
 def safe_divide(a: float, b: float) -> float | None:
     """Divide `a` by `b`, returning None cleanly if `b == 0`."""
     try:
+        # Keep `try:` focused ONLY on the line that can raise `ZeroDivisionError`.
         result = a / b
     except ZeroDivisionError:
         return None
     else:
-        # `else:` runs ONLY when `try:` succeeded with no exception.
+        # `else:` runs ONLY when `try:` finished with zero exceptions.
         return result
 
 
-# `Callable[[], str]` = a function taking ZERO arguments `[]` and returning a `str`.
+# `Callable[[], str]` = a function taking ZERO arguments (`[]`) and returning a `str`.
 def call_tool_with_retry(tool_fn: Callable[[], str], max_attempts: int = 3) -> str:
     """Execute an external tool with bounded retries, returning an observation string."""
     last_error = ""
@@ -33,7 +49,7 @@ def call_tool_with_retry(tool_fn: Callable[[], str], max_attempts: int = 3) -> s
             output = tool_fn()
             return f"OK (attempt {attempt}): {output}"
         except TimeoutError as exc:
-            # `as exc` captures the exception object so `str(exc)` reads its message.
+            # `as exc` binds the exception object so `str(exc)` reads its message.
             last_error = str(exc)
             print(f"  [Attempt {attempt}/{max_attempts}] Transient TimeoutError -> retrying...")
         except PermissionError as exc:
@@ -57,7 +73,8 @@ def main() -> None:
     call_count = 0
 
     def flaky_metrics_api() -> str:
-        # `nonlocal` lets this nested function update `call_count` from `main()`.
+        # `nonlocal` lets this nested function reassign `call_count` from `main()`.
+        # Without `nonlocal`, `call_count += 1` would raise `UnboundLocalError`.
         nonlocal call_count
         call_count += 1
         if call_count < 3:

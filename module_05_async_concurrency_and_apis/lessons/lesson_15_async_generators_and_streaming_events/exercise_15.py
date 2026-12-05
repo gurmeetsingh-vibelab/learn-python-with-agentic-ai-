@@ -1,8 +1,22 @@
 """Lesson 15 Exercise: Parse SSE Chunks & Stream Tokens Asynchronously.
 
-Goal:
-Practice writing a Server-Sent Events (SSE) parser and an `async def ... yield`
-generator consumed via `async for` and async comprehensions.
+WHAT WE ARE BUILDING:
+1. `parse_sse_data(line)`: A Server-Sent Events parser returning a decoded `dict` for
+   valid `data: {...}` lines and `None` for blank lines, `: keep-alive`, or `data: [DONE]`.
+2. `stream_tokens(text)`: An async generator (`async def` + `yield`) that yields each
+   whitespace-separated word from `text` with a small non-blocking delay.
+
+WHY IT MATTERS:
+- Real LLM streaming APIs (OpenAI, Gemini, Anthropic, FastAPI SSE) send raw text lines
+  over HTTP where heartbeats, blank lines, and `[DONE]` markers must be filtered safely.
+
+HOW IT WORKS:
+- `parse_sse_data` uses `.strip()`, `.startswith("data:")`, `[len("data:"):].strip()`,
+  and `json.loads(payload)`.
+- `stream_tokens` uses `if False: yield ""` ONLY as an unreachable compile-time stub so
+  Python recognizes it as an async generator before you replace it with `yield word`.
+- `run_checks()` verifies `stream_tokens` via the async comprehension
+  `[tok async for tok in stream_tokens("Agent streaming works")]`.
 
 How to solve:
 1. Replace `raise NotImplementedError(...)` inside each function with your implementation

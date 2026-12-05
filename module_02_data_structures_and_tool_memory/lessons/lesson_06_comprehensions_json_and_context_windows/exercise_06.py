@@ -1,13 +1,24 @@
 """Lesson 06 Exercise: Parse Tool Payloads & Prune Messages with Comprehensions.
 
-Goal:
-Practice parsing untrusted JSON strings safely using `try / except json.JSONDecodeError`
-+ `isinstance(data, dict)`, and filtering/cleaning messages with a list comprehension.
+WHAT YOU ARE BUILDING:
+Two everyday agent data-processing functions:
+1. `extract_tool_names(...)`: parses a list of raw JSON strings safely using
+   `try / except json.JSONDecodeError` and `isinstance(data, dict)`, returning valid tool names.
+2. `summarize_user_turns(...)`: uses a list comprehension to filter `"user"` messages
+   and strip surrounding whitespace.
 
-How to solve:
+WHY IT MATTERS:
+LLMs sometimes emit malformed JSON or omit expected keys; your parser must skip bad payloads
+cleanly without crashing the runtime. List comprehensions keep message-filtering code concise.
+
+HOW THE TESTS WORK:
+`run_checks()` runs `assert` checks against valid JSON, broken JSON, missing keys, and
+whitespace-padded user messages.
+
+HOW TO SOLVE:
 1. Replace `raise NotImplementedError(...)` inside `extract_tool_names` and
    `summarize_user_turns` with your implementation.
-2. Run this file to verify against the built-in `assert` self-checks:
+2. Run this file until you see `All Lesson 06 checks passed!`:
        python module_02_data_structures_and_tool_memory/lessons/lesson_06_comprehensions_json_and_context_windows/exercise_06.py
 """
 

@@ -6,9 +6,9 @@
 
 | Term | Plain-English Explanation | Concrete Example |
 | :--- | :--- | :--- |
-| **`async def`** | Declares a **coroutine function**—a function that can pause at `await` points instead of blocking the entire Python thread. | `async def greet(name: str) -> str:` |
+| **`async def`** | Declares a **coroutine function**—a special function that can pause at `await` points instead of blocking the entire Python thread. | `async def greet(name: str) -> str:` |
 | **`await`** | Pauses *only* the current coroutine while waiting for an async operation (like network I/O or a sleep timer), letting other ready tasks run on the same thread. | `await asyncio.sleep(0.08)` |
-| **Coroutine / Coroutine Object** | The unstarted "work ticket" returned when you call an `async def` function without `await`. Nothing inside it runs until you `await` it or pass it to the event loop. | `coro = greet_after_delay("Asha", 0.02)` |
+| **Coroutine / Coroutine Object** | The unstarted "work ticket" returned when you call an `async def` function without `await`. Nothing inside it runs until you `await` it or hand it to the event loop. | `coro = greet_after_delay("Asha", 0.02)` |
 | **Event Loop** | Python's single-threaded traffic controller inside `asyncio` that keeps a queue of paused/ready coroutines and switches to whichever one can make progress next. | Started automatically by `asyncio.run(main())` |
 | **`asyncio.run()`** | The bridge from normal (synchronous) Python into `asyncio`: it creates a fresh event loop, runs the top-level coroutine to completion, and closes the loop. | `if __name__ == "__main__": asyncio.run(main())` |
 | **`asyncio.sleep(delay)`** | Non-blocking timer that pauses the current coroutine for `delay` seconds while letting other tasks run—unlike `time.sleep()`, which freezes everything. | `await asyncio.sleep(0.03)` |
@@ -20,22 +20,23 @@
 | **Type Hints (`-> str`, `-> None`, `list[str]`)** | Annotations documenting what types parameters accept and what a function returns (`-> None` means it prints/acts without returning a value). | `async def gather_service_statuses(services: list[str]) -> list[str]:` |
 | **Default Parameter Value** | A fallback value (`param: type = default`) used when the caller omits that argument, while still letting callers override it by position or keyword. | `delay: float = 0.03` |
 | **F-String Precision (`:.3f`)** | Format rule inside `{expr:.3f}` that renders a floating-point number with exactly 3 digits after the decimal point. | `f"took {elapsed:.3f}s"` → `"took 0.081s"` |
+| **`if __name__ == "__main__":`** | Python's script-entry guard—runs the indented block only when the file is executed directly, not when imported by tests or other modules. | `if __name__ == "__main__": asyncio.run(main())` |
 
 ---
 
 ## Part 1: Core Python — Every Concept & Syntax Used in Lesson 13
 
 ### 1.1 Blocking (Synchronous) vs. Non-Blocking (Asynchronous) Execution
-Imagine a chef making soup and toast:
-- **Synchronous (blocking):** Put soup on the stove -> stand staring at the pot for 10 minutes -> *only then* put bread in the toaster (total: **12 minutes**).
-- **Asynchronous (cooperative concurrency):** Put soup on the stove -> while waiting for it to simmer, put bread in the toaster -> serve both together (total: **10 minutes**).
+Imagine a chef making soup and toast in a kitchen with one stove:
+- **Synchronous (blocking):** Put soup on the stove → stand staring at the pot for 10 minutes without moving → *only then* put bread in the toaster for 2 minutes (total: **12 minutes**).
+- **Asynchronous (cooperative concurrency):** Put soup on the stove → while waiting for it to simmer, put bread in the toaster → serve both when ready (total: **10 minutes**).
 
-Python's `asyncio` works the exact same way for **I/O-bound work** (HTTP API calls, database queries, LLM requests, disk reads). While one task is waiting on bytes over the network, Python's **event loop** switches to another ready task on the same thread.
+Python's `asyncio` works the exact same way for **I/O-bound work** (HTTP API calls, database queries, LLM requests, disk reads). Most of the time an agent spends calling an API is *waiting* for bytes to travel across the network. While one task is waiting on a network socket, Python's **event loop** switches to another ready task on the **same** CPU thread.
 
-*(Important boundary: `asyncio` speeds up **waiting** on I/O. For heavy CPU math like training a neural network or resizing 1,000 images, Python uses `multiprocessing` or C extensions, because CPU math never pauses at `await`.)*
+> **Important boundary:** `asyncio` speeds up **waiting** on I/O. For heavy CPU math (like training a neural network or resizing 1,000 images), Python uses `multiprocessing` or C extensions, because pure CPU math never pauses at `await`.
 
 ### 1.2 Coroutine Functions (`async def`), Coroutine Objects, `await`, and `asyncio.run`
-Putting `async` before `def` turns a regular function into a **coroutine function**:
+Putting `async` before `def` turns a normal Python function into a **coroutine function**—a function capable of pausing mid-execution and resuming later:
 
 ```python
 import asyncio
@@ -46,26 +47,32 @@ async def fetch_data(label: str, delay: float = 0.05) -> str:
     print(f"Done  {label}")
     return f"{label}:ok"
 
-# Calling fetch_data("A") does NOT execute its body—it returns a coroutine object!
-# Start the event loop from normal Python using asyncio.run():
 async def demo() -> None:
+    # Calling fetch_data("A") does NOT run its body yet—it returns a coroutine object!
+    # Adding `await` hands it to the event loop and waits for its return value.
     result = await fetch_data("A", delay=0.02)  # Keyword arg overrides default 0.05
     print(result)                               # Output: A:ok
 
-asyncio.run(demo())
+# Bridge from normal (synchronous) Python into the async event loop:
+if __name__ == "__main__":
+    asyncio.run(demo())
 ```
 
-Key mechanics:
-1. Calling `fetch_data("A")` creates a `<coroutine object>`—nothing prints yet.
-2. `await` can **only** appear inside an `async def` function. It runs the coroutine to completion (pausing whenever it hits `await asyncio.sleep(...)` or network I/O) and evaluates to its return value (`"A:ok"`).
-3. `asyncio.run(...)` is called **once** at the synchronous boundary (typically under `if __name__ == "__main__":`) to create an event loop, execute `main()`, and tear the loop down cleanly.
+Let's unpack every single piece of syntax here:
+1. **`async def fetch_data(label: str, delay: float = 0.05) -> str:`**
+   - `async def` tells Python this function can contain `await` expressions.
+   - `label: str` and `delay: float = 0.05` are **type hints** with a **default parameter value** (`0.05`). If a caller writes `await fetch_data("A")`, `delay` automatically becomes `0.05`. If they pass `delay=0.02`, it overrides the default.
+   - `-> str` documents that awaiting this coroutine produces a `str` (`-> None` on `demo` means it returns nothing).
+2. **Coroutine Object:** If you call `fetch_data("A")` *without* `await`, Python does **not** run `print("Start A")`. Instead, it hands back an unstarted `<coroutine object fetch_data>`—like an unredeemed work ticket.
+3. **`await`:** Can **only** be used inside an `async def` function. `await asyncio.sleep(delay)` tells the event loop: *"Pause just this coroutine for `delay` seconds, run any other ready coroutines in the meantime, and wake me up when the timer finishes."*
+4. **`asyncio.run(demo())`:** Called **once** at the synchronous entry point (inside `if __name__ == "__main__":`). It creates a brand-new event loop, runs `demo()` until completion, and closes the loop cleanly.
 
 ### 1.3 Sequential `await` vs. Concurrent `asyncio.gather()`
-Even inside an `async def` function, writing two `await` statements one after another still runs them **one at a time**:
+A common beginner surprise: simply putting `async`/`await` on your functions does **not** automatically make them run in parallel! Writing two `await` statements one after another still runs them **one at a time**:
 
 ```python
 # SEQUENTIAL (slow: 0.10s + 0.10s = ~0.20s):
-r1 = await fetch_data("A", 0.10)
+r1 = await fetch_data("A", 0.10)   # Waits full 0.10s before line 2 even starts!
 r2 = await fetch_data("B", 0.10)
 
 # CONCURRENT (fast: both timers overlap -> ~0.10s total!):
@@ -76,13 +83,13 @@ results = await asyncio.gather(
 # results is ["A:ok", "B:ok"]
 ```
 
-How `asyncio.gather(*coros)` works:
+How `asyncio.gather(*coros)` works under the hood:
 - It wraps every passed coroutine into a scheduled task on the event loop **immediately**, before awaiting any of them.
-- It waits until **all** tasks complete.
-- It returns results in the **exact order you passed the coroutines**, even if `"B"` finishes earlier than `"A"`.
+- It waits until **all** tasks finish.
+- It returns their results in the **exact order you passed the coroutines**, even if `"B"` finishes earlier than `"A"`.
 
 ### 1.4 Dynamic Fan-Out with `*` Unpacking and Generator Expressions
-When you have a dynamic list like `services = ["auth", "billing", "orders", "search"]`, you cannot hardcode four separate `gather(...)` arguments. Instead, combine a **generator expression** with **`*` argument unpacking**:
+When you have a dynamic list like `services = ["auth", "billing", "orders", "search"]`, you cannot hardcode four separate arguments to `gather(...)`. Instead, combine a **generator expression** with **`*` argument unpacking**:
 
 ```python
 services = ["auth", "billing", "orders", "search"]
@@ -92,10 +99,10 @@ services = ["auth", "billing", "orders", "search"]
 
 # RIGHT: `*` unpacks the generator into 4 positional arguments to gather(...)
 results = await asyncio.gather(*(fetch_data(s) for s in services))
-print(list(results))  # Convert to a concrete list[str]
+concrete_list = list(results)  # Convert to a concrete list[str]
 ```
 
-Here, `(fetch_data(s) for s in services)` produces the 4 coroutine objects lazily, and `*` hands them to `asyncio.gather` as `gather(coro_0, coro_1, coro_2, coro_3)`.
+Here, `(fetch_data(s) for s in services)` is a **generator expression** that lazily yields 4 coroutine objects (`coro_0, coro_1, coro_2, coro_3`), and `*` unpacks them so Python calls `asyncio.gather(coro_0, coro_1, coro_2, coro_3)`.
 
 ### 1.5 Benchmarking Concurrency with `time.perf_counter()` and `:.3f`
 To prove that tasks actually overlapped instead of running sequentially, measure wall-clock elapsed time:
@@ -109,81 +116,91 @@ elapsed = time.perf_counter() - start
 print(f"Completed in {elapsed:.3f}s")   # e.g., "Completed in 0.081s"
 ```
 
-Why `time.perf_counter()` instead of `time.time()`? `time.time()` returns wall-clock calendar time and can jump backward during NTP clock syncs. `time.perf_counter()` is a high-resolution monotonic timer built specifically for measuring code duration.
+- **Why `time.perf_counter()` instead of `time.time()`?** `time.time()` returns wall-clock calendar time and can jump backward if the OS syncs its clock. `time.perf_counter()` is a high-resolution monotonic timer built specifically for measuring code duration.
+- **What does `:.3f` mean?** Inside an f-string (`f"...{elapsed:.3f}..."`), the colon introduces a format specifier: `.3f` means *"format as a fixed-point float with 3 digits after the decimal point."*
 
 ### 1.6 Guarding Script Entry Points (`if __name__ == "__main__":`)
 Every Python file has a built-in `__name__` variable:
-- When executed directly (`python example_13.py`), `__name__ == "__main__"` is `True`, so `asyncio.run(main())` runs.
-- When imported by another module or test runner (`import example_13`), `__name__` is the module name, so importing helper functions does **not** accidentally launch an event loop.
+- When you run a script directly (`python example_13.py`), Python sets `__name__ = "__main__"`, so the `if __name__ == "__main__":` block executes and starts `asyncio.run(main())`.
+- When another file or test suite imports it (`import example_13`), `__name__` is the module name, so importing your helper coroutines does **not** accidentally launch an event loop.
 
 ---
 
 ## Part 2: Agentic AI Concepts Explained Simply
 
 ### 2.1 Parallel Tool Fan-Out
-Before generating an answer, an enterprise incident or research agent often needs 3–6 independent pieces of context:
-- Fetch error logs from Datadog/Splunk (`0.3s`)
+Before generating a diagnosis or research brief, an enterprise AI agent often needs 3–6 independent pieces of context:
+- Fetch error logs from Datadog or Splunk (`0.3s`)
 - Check recent GitHub deployments (`0.3s`)
-- Query Prometheus/PagerDuty alerts (`0.3s`)
+- Query Prometheus or PagerDuty alerts (`0.3s`)
 - Look up customer SLA tier in CRM (`0.3s`)
 
 If the agent calls those tools **sequentially**, every reasoning turn stalls for `0.3s × 4 = 1.2s+` just waiting on network sockets. With **parallel tool fan-out** (`asyncio.gather`), the agent dispatches all 4 tool requests at the same instant and receives every observation in `~0.3s`—cutting I/O latency by **75%** while keeping the list of observations in deterministic order for the LLM prompt.
 
-### 2.2 Why Modern Agent Frameworks Are `async`-Native
+#### Example 1: Parallel Incident Context Gathering
+```python
+import asyncio
+
+async def query_tool(tool_name: str, service: str, delay: float) -> str:
+    await asyncio.sleep(delay)
+    return f"[{tool_name}] {service}: ok"
+
+async def gather_incident_context(service: str) -> None:
+    observations = await asyncio.gather(
+        query_tool("logs", service, 0.05),
+        query_tool("deploys", service, 0.03),
+        query_tool("alerts", service, 0.04),
+    )
+    for obs in observations:
+        print(obs)
+
+asyncio.run(gather_incident_context("checkout-api"))
+```
+**Output:**
+```text
+[logs] checkout-api: ok
+[deploys] checkout-api: ok
+[alerts] checkout-api: ok
+```
+Notice that even though `deploys` (`0.03s`) and `alerts` (`0.04s`) finish *before* `logs` (`0.05s`), `asyncio.gather` returns the list in the exact input order (`logs`, `deploys`, `alerts`), so your LLM prompt stays 100% deterministic!
+
+### 2.2 Why Modern Agent Frameworks Are `async`-Native (and Dynamic Fan-Out)
 Frameworks like **LangGraph**, **FastAPI**, **PydanticAI**, **OpenAI / Gemini async clients**, and the **MCP Python SDK** are built around `async def` and `asyncio` event loops so a single backend server can orchestrate hundreds of concurrent user sessions and parallel tool calls without spawning heavy OS threads for every waiting HTTP socket.
+
+#### Example 2: Dynamic Multi-Source Tool Fan-Out with `*` Unpacking
+```python
+import asyncio
+
+async def fetch_doc_snippet(source: str) -> str:
+    await asyncio.sleep(0.02)
+    return f"snippet({source})"
+
+async def build_agent_context(sources: list[str]) -> None:
+    snippets = await asyncio.gather(*(fetch_doc_snippet(s) for s in sources))
+    context_block = " | ".join(snippets)
+    print("Prompt context:", context_block)
+
+asyncio.run(build_agent_context(["wiki", "jira", "runbook", "postmortem"]))
+```
+**Output:**
+```text
+Prompt context: snippet(wiki) | snippet(jira) | snippet(runbook) | snippet(postmortem)
+```
 
 *(Preview of Lesson 14: `asyncio.gather` fires every coroutine at once. When fanning out 50+ calls, Lesson 14 adds `asyncio.Semaphore` and `asyncio.TaskGroup` so you don't overwhelm downstream APIs with `429 Too Many Requests` errors.)*
 
 ---
 
-## Part 3: Line-by-Line Walkthrough of `example_13.py`
+## Practice: Run the Example & Exercise
 
-Open [example_13.py](example_13.py) and trace how each line runs:
-
-1. **Imports (Lines 13–14):**
-   - `import asyncio` brings in the event loop, `sleep`, `gather`, and `run`.
-   - `import time` provides `time.perf_counter()` for measuring wall-clock duration.
-2. **Simple Greeting Coroutine (`greet_after_delay`, Lines 17–22):**
-   - Takes `name: str` and `delay: float`, returning `str`.
-   - `await asyncio.sleep(delay)` yields control to the event loop for `delay` seconds, then returns `f"Hello, {name}!"`.
-3. **Simulated Diagnostic Tools (Lines 25–40):**
-   - `fetch_logs_async`, `fetch_deploys_async`, and `fetch_alerts_async` each simulate an `0.08s` non-blocking API call and return a tagged observation string.
-4. **Part A — Basic `await` and `asyncio.gather` (`main`, Lines 43–61):**
-   - Line 51: `single = await greet_after_delay("Asha", 0.02)` pauses `main()` for `0.02s` and stores `"Hello, Asha!"`.
-   - Lines 57–60: `await asyncio.gather(...)` schedules `"Task-1"` and `"Task-2"` (`0.03s` each) together, finishing in `~0.03s` and returning `["Hello, Task-1!", "Hello, Task-2!"]`.
-5. **Part B — Parallel Agent Tool Fan-Out (Lines 66–83):**
-   - Line 69: Captures `start = time.perf_counter()`.
-   - Lines 73–77: `await asyncio.gather(...)` fires logs, deploys, and alerts calls for `"checkout-api"` simultaneously.
-   - Line 78: `elapsed = time.perf_counter() - start` measures total wall-clock time (`~0.08s` instead of `3 × 0.08s = 0.24s`).
-   - Lines 80–83: Prints each observation and formats `elapsed` to 3 decimal places with `{elapsed:.3f}s`.
-6. **Entry Point (Lines 88–89):**
-   - `if __name__ == "__main__": asyncio.run(main())` boots the event loop, runs `main()`, and exits cleanly.
-
----
-
-## Part 4: Step-by-Step Guide for `exercise_13.py`
-
-Open [exercise_13.py](exercise_13.py). Your task is to replace the two `raise NotImplementedError(...)` placeholders while keeping all function signatures and `run_checks()` intact:
-
-1. **`async_lookup_service(service_name: str, delay: float = 0.03) -> str` (Lines 18–36):**
-   - Call `await asyncio.sleep(delay)` so the event loop stays non-blocking.
-   - Return `f"{service_name}:healthy"`.
-   - Note that `delay` defaults to `0.03` when omitted, or uses whatever value a caller passes (e.g. `delay=0.01` on line 65).
-
-2. **`gather_service_statuses(services: list[str]) -> list[str]` (Lines 39–59):**
-   - Build a generator expression creating one coroutine per service: `(async_lookup_service(s) for s in services)`.
-   - Unpack those coroutines into `asyncio.gather` using `*`:
-     ```python
-     results = await asyncio.gather(*(async_lookup_service(s) for s in services))
-     return list(results)
-     ```
-   - `run_checks()` (lines 62–77) calls your functions with `["auth", "billing", "orders", "search"]` (4 × `0.03s`) and asserts both exact output order and `elapsed < 0.10` seconds—proving true concurrent overlap!
-
-Run both scripts from the repository root:
-```bash
-python module_05_async_concurrency_and_apis/lessons/lesson_13_async_await_and_nonblocking_tools/example_13.py
-python module_05_async_concurrency_and_apis/lessons/lesson_13_async_await_and_nonblocking_tools/exercise_13.py
-```
+1. **Run the worked example** to see single `await` vs. `asyncio.gather` and parallel diagnostic tool timing in action:
+   ```bash
+   python module_05_async_concurrency_and_apis/lessons/lesson_13_async_await_and_nonblocking_tools/example_13.py
+   ```
+2. **Complete the exercise** by opening `exercise_13.py` and replacing the `raise NotImplementedError(...)` placeholders in `async_lookup_service` and `gather_service_statuses`, then run the built-in self-checks:
+   ```bash
+   python module_05_async_concurrency_and_apis/lessons/lesson_13_async_await_and_nonblocking_tools/exercise_13.py
+   ```
 
 ---
 

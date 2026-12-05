@@ -1,10 +1,25 @@
 """Lesson 13 Example: async/await & Event Loops -> Non-Blocking Agent Tools.
 
-What this script demonstrates:
-- Part A: `async def` coroutine functions, `await asyncio.sleep()`, `asyncio.gather()`,
-  and `asyncio.run()` at the top-level entry point.
-- Part B: Parallel agent tool fan-out using `asyncio.gather()` and measuring wall-clock
-  speedup with `time.perf_counter()`.
+WHAT WE ARE BUILDING:
+- Part A: A minimal `async def` coroutine (`greet_after_delay`), single `await`,
+  concurrent `asyncio.gather()`, and `asyncio.run()` at the script entry point.
+- Part B: A parallel agent diagnostic tool fan-out that fetches logs, deploys, and
+  alerts concurrently and benchmarks the wall-clock speedup with `time.perf_counter()`.
+
+WHY IT MATTERS:
+- An agent calling 3 external APIs sequentially (3 x 0.08s = 0.24s) wastes most of its
+  turn staring at idle network sockets.
+- Cooperative concurrency (`asyncio.gather`) overlaps those I/O waits on a single CPU
+  thread so all 3 tool observations arrive in ~0.08s while preserving input order.
+
+HOW IT WORKS:
+1. `async def` defines a coroutine function; calling it returns a coroutine object.
+2. `await asyncio.sleep(delay)` yields control back to Python's event loop so other
+   scheduled coroutines can run during the wait.
+3. `asyncio.gather(c1, c2, ...)` schedules all coroutines immediately, waits for all
+   of them, and returns results in the exact order they were passed.
+4. `if __name__ == "__main__": asyncio.run(main())` boots the event loop once at the
+   synchronous boundary.
 
 Run this file:
     python module_05_async_concurrency_and_apis/lessons/lesson_13_async_await_and_nonblocking_tools/example_13.py

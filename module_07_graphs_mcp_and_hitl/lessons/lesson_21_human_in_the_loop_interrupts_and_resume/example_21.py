@@ -1,10 +1,23 @@
 """Lesson 21 Example: State Snapshots & Idempotency -> HITL Interrupt & Resume.
 
-This script demonstrates two progressive layers:
+WHAT WE ARE BUILDING:
+  A durable Human-in-the-Loop workflow (`HITLWorkflow`) backed by SQLite:
   - Part A: What a minimal pause/resume snapshot dictionary looks like in memory.
-  - Part B: A durable `HITLWorkflow` backed by SQLite that pauses before a
-    high-risk tool call, resumes on human approval/rejection, and blocks
-    duplicate resume attempts with an idempotency guard.
+  - Part B: A SQLite-backed workflow that runs low-risk diagnosis, pauses before
+    a high-risk tool call (`PAUSED_FOR_APPROVAL`), resumes on human approval or
+    rejection, and blocks duplicate resume clicks with an idempotency guard.
+
+WHY IT MATTERS:
+  Production agents cannot block on terminal `input()` calls. Persisting state
+  to SQLite lets an approval arrive hours later in a different process without
+  re-running diagnosis or executing a risky action twice.
+
+HOW IT WORKS:
+  1. `start()` runs diagnosis, serializes `pending` via `json.dumps()`, and saves
+     status `"PAUSED_FOR_APPROVAL"` in SQLite using `?` placeholders.
+  2. `resume()` loads the row, raises `KeyError` if missing, raises `RuntimeError`
+     if already resolved (idempotency guard), and otherwise transitions to
+     `"COMPLETED"` or `"REJECTED"`.
 
 Run this file:
     python module_07_graphs_mcp_and_hitl/lessons/lesson_21_human_in_the_loop_interrupts_and_resume/example_21.py
