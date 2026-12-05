@@ -2,29 +2,29 @@
 
 ---
 
-## Glossary: Key Terms Used in This Lesson
+## Glossary: Key Terms Used in This Lesson (With Explanations & Examples)
 
-| Term | Plain-English Meaning |
-| :--- | :--- |
-| **Function (`def`)** | A named, reusable block of code that accepts inputs and returns an output. |
-| **Parameter vs. Argument** | A **parameter** is the variable name in `def f(x):`; an **argument** is the actual value you pass in `f("auth-api")`. |
-| **Default Parameter** | A fallback value (`code: int = 500`) used automatically if the caller omits that argument. |
-| **Keyword Argument** | Passing an argument explicitly by parameter name (`discount_percent=25`). |
-| **Return Value (`return`)** | Hands a result back from a function to the caller (and exits the function immediately). |
-| **Docstring (`"""..."""`)** | Documentation string right under `def ...:` describing what the function does. |
-| **Local Scope** | Variables created inside a function exist *only* inside that function until it finishes. |
-| **Method Chaining** | Calling one string method right after another left-to-right: `email.strip().lower()`. |
-| **Pure vs. Side-Effect Function** | Pure functions only compute/return values; side-effect functions print, write files, or change external systems. |
-| **ReAct Loop** | **Rea**soning + **Act**ing: an agent loop repeating **Think -> Act -> Observe** until solved. |
-| **Agent Tool** | A Python function an AI agent can invoke to look up data or perform an external action. |
-| **Observation** | The string or data returned by a tool call and fed back into the agent's next Think step. |
+| Term | Plain-English Explanation | Concrete Example |
+| :--- | :--- | :--- |
+| **Function (`def`)** | A named, reusable block of code that takes inputs, does work, and returns a result. | `def add(a: int, b: int) -> int: return a + b` |
+| **Parameter vs. Argument** | A **parameter** is the variable name in `def f(x):`; an **argument** is the value passed in `f("auth")`. | `service_name` = parameter; `"auth-api"` = argument |
+| **Default Parameter** | Fallback value used automatically if the caller omits that argument. | `def price(p: float, disc: int = 10)` |
+| **Keyword Argument** | Passing an argument explicitly by name so call sites stay readable in any order. | `calculate_discounted_price(100.0, discount_percent=25)` |
+| **Return Value (`return`)** | Exits the function and hands a value back to the caller (unlike `print()`, which returns `None`). | `return "200 OK"` |
+| **Docstring (`"""..."""`)** | Documentation right inside `def` explaining what the function does—read by both humans and LLM tool frameworks. | `"""Check health for a service."""` |
+| **Local Scope** | Variables created inside a function exist *only* inside that function until it returns. | `summary = ...` inside `reason_next_step` |
+| **Method Chaining** | Calling one string method right after another left-to-right. | `email.strip().lower()` |
+| **Tuple Unpacking** | Splitting a returned `(a, b)` tuple directly into two named variables in one line. | `action, arg = reason_next_step(...)` |
+| **`" \| ".join(items)`** | Joins a `list[str]` into one string with `" \| "` placed between every item. | `" \| ".join(["a", "b"])` -> `"a \| b"` |
+| **ReAct Loop** | **Rea**soning + **Act**ing: an agent loop repeating **Think -> Act -> Observe** up to `max_steps`. | `reason_next_step` -> `execute_tool` -> `append` |
+| **Agent Tool & Observation** | A Python function exposed to an agent (`tool_*`), and the string result (`observation`) it returns for the next step. | `observations.append(observation)` |
 
 ---
 
-## Part 1: Core Python — Every Concept & Syntax Used in Lesson 03
+## Part 1: Core Python — Functions, Arguments, `return` & Scope
 
-### 1.1 Defining & Calling a Function (`def`, Parameters, Type Hints, Docstring, `return`)
-Think of a function like a mini machine: inputs go in, work happens inside, and a result comes back out via `return`:
+### 1.1 Why We Break Programs Into Functions
+Imagine building an entire house out of one single giant brick—impossible to repair or test! Software works the same way: **functions** let you package each distinct job into a small, named unit with clear inputs and a clear output.
 
 ```python
 def calculate_discounted_price(price: float, discount_percent: int = 10) -> float:
@@ -32,122 +32,104 @@ def calculate_discounted_price(price: float, discount_percent: int = 10) -> floa
     discount_amount = price * (discount_percent / 100)
     return price - discount_amount
 ```
+Read the header like an English sentence:
+- `def` announces a new function named `calculate_discounted_price`.
+- `price: float` is a **required parameter** (`:` + `float` documents its expected type).
+- `discount_percent: int = 10` is an **optional parameter**—if the caller leaves it out, Python uses `10`. (Optional parameters must always follow required ones.)
+- `-> float` tells readers what type the function returns.
+- `"""..."""` is the **docstring** describing what the function does.
 
-Let's inspect every symbol in that header:
-- `def` — tells Python you are defining a function.
-- `calculate_discounted_price` — the function's name (`snake_case`).
-- `price: float` — **required parameter** (`:` + `float` is a type hint saying it expects a decimal number).
-- `discount_percent: int = 10` — **optional parameter** with default value `10`.
-- `-> float` — **return type hint** saying this function hands back a `float`.
-- `"""..."""` — **docstring** (readable by humans, editors, and AI agent frameworks!).
-- `return ...` — sends the computed answer back to whoever called the function.
+### 1.2 Positional vs. Keyword Arguments & `print()` vs. `return`
+You can pass values by position (`calculate_discounted_price(100.0, 25)`) or explicitly by name (`calculate_discounted_price(100.0, discount_percent=25)`), which makes call sites self-documenting.
 
-### 1.2 Positional vs. Keyword Arguments
-You can call the function above in three ways:
-```python
-calculate_discounted_price(100.0)                      # Uses default discount_percent=10 -> 90.0
-calculate_discounted_price(100.0, 25)                  # Positional: 100.0 -> price, 25 -> discount_percent
-calculate_discounted_price(100.0, discount_percent=25) # Keyword: super clear and readable!
-```
-> **Rule:** Required parameters (without `=`) must always appear *before* optional parameters (with `=`) in a `def` line!
+**The Single Most Common Mistake (`print` vs `return`):**
+- `print("200 OK")` draws text on the terminal screen and hands **`None`** back to Python—other functions cannot read what was printed!
+- `return "200 OK"` sends the string back into your program so another variable or function can inspect it.
 
-### 1.3 `print()` vs. `return` (Most Common Python Mistake!)
-- **`print(x)`** only displays `x` on your terminal screen and hands back **`None`** to Python.
-- **`return x`** hands the value `x` back to your code so another variable or function can inspect it!
-```python
-def broken_tool() -> None:
-    print("200 OK")           # Missing return -> actually returns None!
-
-def working_tool() -> str:
-    return "200 OK"           # Caller receives "200 OK"!
-```
-
-### 1.4 Method Chaining (`email.strip().lower()`)
-In Python, when a method returns a string, you can chain the next string method right onto it using `.` (evaluated left to right):
-```python
-raw = "  ALICE@acme.io \n"
-clean = raw.strip().lower()
-# Step 1: raw.strip() -> "ALICE@acme.io"
-# Step 2: "ALICE@acme.io".lower() -> "alice@acme.io"
-```
-
-### 1.5 Mini-Preview of Lists, Tuples, Dictionaries & `.join()` Used in `example_03.py`
-*(We cover Lists, Tuples, and Dictionaries deeply in Module 02—here is everything you need to read Lesson 03 cleanly right now!)*
-
-1. **Lists (`[ ]`)** hold ordered items:
-   - `observations: list[str] = []` creates an empty list of strings.
-   - `observations.append(obs)` adds `obs` to the end of the list.
-   - `len(observations)` counts how many items are inside; `observations[0]` reads the first item.
-2. **Tuples (`(a, b)`) & Unpacking:**
-   - A function can return two values together as a tuple: `return ("check_health", "billing-api")` (type hint: `-> tuple[str, str]`).
-   - The caller unpacks both values into two variables in one line:
-     `action, arg = reason_next_step(goal, observations)`
-3. **Dictionaries (`{key: value}`) & `.get(key, default)`:**
-   - Used in `tool_check_service_health` and `tool_lookup_user_plan`:
-     ```python
-     plans = {"alice@acme.io": "enterprise", "bob@startup.dev": "pro"}
-     plan = plans.get("unknown@x.com", "free")   # Returns "free" safely if key is missing!
-     ```
-4. **`" | ".join(observations)`:**
-   - Joins a list of strings into one string with `" | "` placed between items:
-     `" | ".join(["err=12%", "v2.14.0"])` -> `"err=12% | v2.14.0"`.
-5. **`range(1, max_steps + 1)`:**
-   - Remember `range(start, stop)` excludes `stop`. Adding `+ 1` (`range(1, 5 + 1)`) gives steps `1, 2, 3, 4, 5` cleanly!
-
-### 1.6 Local Scope & Functions Calling Other Functions
-Variables created inside a function (like `summary` or `discount_amount`) live only inside that function (**local scope**). Functions collaborate cleanly by **calling** helper functions and using their return values—for example, `execute_tool` calls `tool_check_service_health`, and `run_triage_once` calls `tool_lookup_user_plan`.
+### 1.3 Method Chaining, Local Scope & Mini-Preview of Containers
+- **Method chaining:** `email.strip().lower()` executes left-to-right: `.strip()` returns a trimmed string, and `.lower()` immediately runs on that trimmed string.
+- **Local scope:** Variables created inside a function live *only* inside that function while it runs. Passing data via parameters and `return` keeps functions independent and easy to test.
+- **Container preview used in Lesson 03** *(covered deeply in Module 02)*:
+  - **Lists (`[ ]`):** `observations: list[str] = []`, `observations.append(obs)`, `len(observations)`, `observations[0]`.
+  - **Tuples (`(a, b)`):** `return ("check_health", "billing-api")` returns two values together (`-> tuple[str, str]`), unpacked via `action, arg = ...`.
+  - **Dictionaries (`{k: v}`):** `statuses.get(name, "unknown")` looks up `name` safely without crashing if absent.
+  - **`" | ".join(observations)`:** Glues a list of strings into one readable summary.
+  - **`range(1, max_steps + 1)`:** Generates `1, 2, ..., max_steps` inclusive.
 
 ---
 
-## Part 2: Agentic AI Concepts Explained Simply
+## Part 2: Agentic AI Concepts Explained Simply (With Examples & Output)
 
-### 2.1 Why Functions Are the Building Blocks of Every AI Agent
-In modern AI frameworks (Gemini Function Calling, OpenAI Tools, LangGraph, FastMCP), **every agent tool is a Python function**:
-- **Function name** (`tool_check_service_health`) -> becomes the tool's ID.
-- **Parameter names & types** (`service_name: str`) -> become the JSON argument schema sent to the LLM.
-- **Docstring** (`"""Check current health status for a named microservice."""`) -> tells the LLM *when* and *how* to use that tool!
+### 2.1 Functions ARE Agent Tools
+In modern Agentic AI frameworks (Gemini Function Calling, OpenAI Tools, LangGraph, FastMCP), **every tool an AI agent can invoke is simply a Python function**:
+- Its **function name** becomes the tool identifier.
+- Its **parameter names & type hints** generate the JSON argument schema.
+- Its **docstring** is literally read by the LLM to understand *when* and *how* to call the tool!
 
 ### 2.2 The ReAct Loop (`Think -> Act -> Observe`)
-Instead of guessing an answer in one shot, an agent runs a **ReAct** (**Rea**son + **Act**) loop:
-1. **Think (`reason_next_step`):** Inspect the user's `goal` + `observations` collected so far, and pick either a tool `("check_health", "billing-api")` or `("final_answer", "...")`.
-2. **Act (`execute_tool`):** Run the chosen Python tool function (`tool_check_service_health("billing-api")`).
-3. **Observe (`observations.append(...)`):** Save the returned string into `observations` so the *next* Think step can react to new facts!
+Instead of guessing an answer in one shot, an agent runs an iterative **ReAct** (**Rea**son + **Act**) loop:
+1. **Think (`reason_next_step`):** Inspect the user's `goal` + `observations` collected so far and decide either `("tool_name", "arg")` or `("final_answer", "...")`.
+2. **Act (`execute_tool`):** Run the chosen Python tool function—returning `"ERROR: Unknown tool ..."` instead of crashing if an invalid tool name appears.
+3. **Observe (`observations.append(...)`):** Save the returned string into `observations` so the *next* Think step can react to newly discovered facts!
 
-Notice in `execute_tool`: if an unknown tool name is passed, it returns `"ERROR: Unknown tool '...'"` instead of crashing—returning errors as readable observations lets an agent recover gracefully!
+### 2.3 Example 1: Exposing a Tool Function & Returning Graceful Errors
+Watch how a tool function returns an observation string and how `execute_tool` handles both known and unknown tool names safely:
+
+```python
+def tool_check_service_health(service_name: str) -> str:
+    """Check current health status for a named microservice."""
+    statuses = {"billing-api": "degraded (503 errors: 12%)"}
+    return statuses.get(service_name, f"unknown service '{service_name}'")
+
+def execute_tool(tool_name: str, arg: str) -> str:
+    if tool_name == "check_health":
+        return tool_check_service_health(arg)
+    return f"ERROR: Unknown tool '{tool_name}'"
+
+print("Known tool  ->", execute_tool("check_health", "billing-api"))
+print("Unknown tool->", execute_tool("drop_db", "prod"))
+```
+**Output:**
+```text
+Known tool  -> degraded (503 errors: 12%)
+Unknown tool-> ERROR: Unknown tool 'drop_db'
+```
+
+### 2.4 Example 2: A 2-Step ReAct Investigation (`Think -> Act -> Observe`)
+See how Step 1's observation changes Step 2's decision:
+
+```python
+observations: list[str] = []
+
+for step in range(1, 4):
+    if len(observations) == 0:
+        action, arg = ("check_health", "billing-api")
+    elif "degraded" in observations[0] and len(observations) == 1:
+        action, arg = ("check_deploy", "billing-api")
+    else:
+        print(f"[Step {step}] Final -> Root cause gathered: {' | '.join(observations)}")
+        break
+
+    print(f"[Step {step}] Think -> {action}({arg})")
+    obs = "degraded (12%)" if action == "check_health" else "v2.14.0 deployed 10m ago"
+    observations.append(obs)
+    print(f"[Step {step}] Observe -> {obs}")
+```
+**Output:**
+```text
+[Step 1] Think -> check_health(billing-api)
+[Step 1] Observe -> degraded (12%)
+[Step 2] Think -> check_deploy(billing-api)
+[Step 2] Observe -> v2.14.0 deployed 10m ago
+[Step 3] Final -> Root cause gathered: degraded (12%) | v2.14.0 deployed 10m ago
+```
 
 ---
 
-## Part 3: Line-by-Line Walkthrough of `example_03.py`
+## Practice: Run the Example & Exercise
 
-Open [example_03.py](example_03.py) and trace what happens when `run_agent("Investigate why billing is failing right now")` executes:
+All step-by-step code explanations, syntax notes, and worked examples are documented directly inside the Python files:
 
-1. **Part A (`Simple Function Demo`, Lines 81–83):**
-   - Calls `calculate_discounted_price(100.0)` -> `discount_percent` defaults to `10` -> returns `90.0` (`$90.00` via `:.2f`).
-   - Calls `calculate_discounted_price(100.0, discount_percent=25)` -> keyword argument overrides default -> returns `75.0`.
-2. **Part B (`Modular ReAct Agent Loop`, Lines 58–88):**
-   - Starts with `observations = []`, loops `step` over `1, 2, 3, 4, 5`:
-   - **Step 1:** `len(observations) == 0` and `"billing"` in goal -> `reason_next_step` returns `("check_health", "billing-api")`. `execute_tool` calls `tool_check_service_health("billing-api")` -> observes `"degraded (503 errors: 12%)"` -> appended to `observations`.
-   - **Step 2:** `len(observations) == 1` and `"degraded" in observations[0]` -> `reason_next_step` returns `("check_deploy", "billing-api")`. `execute_tool` calls `tool_get_recent_deploy("billing-api")` -> observes `"v2.14.0 deployed 10m ago by ci-bot"` -> appended to `observations`.
-   - **Step 3:** `len(observations) == 2` -> joins both observations with `" | ".join(observations)` -> returns `("final_answer", "Investigation complete: ...")` -> `if action == "final_answer": return arg` exits `run_agent()` immediately!
-
----
-
-## Part 4: Step-by-Step Guide for `exercise_03.py`
-
-Open [exercise_03.py](exercise_03.py). Notice `tool_lookup_user_plan(email)` is already implemented for you—it strips/lowercases `email` and uses `plans.get(..., "free")`!
-
-### Task 1: `format_observation(step: int, tool_name: str, result: str) -> str`
-- Return `f"[Step {step}] {tool_name} => {result}"`.
-
-### Task 2: `run_triage_once(email: str, issue: str) -> str`
-1. Call the helper function and store its returned tier string:
-   `plan = tool_lookup_user_plan(email)`
-2. Check priority rules in order:
-   - `if plan == "enterprise" and "outage" in issue.lower(): return "P1_ESCALATE: enterprise outage"`
-   - `elif plan == "enterprise": return "P2_PRIORITY: enterprise support"`
-   - `else: return f"P3_STANDARD: {plan} support"`
-
-Run both files:
 ```bash
 python module_01_python_agent_foundations/lessons/lesson_03_functions_and_the_agent_loop/example_03.py
 python module_01_python_agent_foundations/lessons/lesson_03_functions_and_the_agent_loop/exercise_03.py
@@ -157,14 +139,12 @@ python module_01_python_agent_foundations/lessons/lesson_03_functions_and_the_ag
 
 ## Common Pitfalls
 
-1. **Calling `print()` instead of `return` inside a tool function:** Passes `None` back to `run_agent()`, breaking the observation list!
-2. **Putting `return` inside a loop on Step 1 unconditionally:** Only `return` early when `action == "final_answer"`.
-3. **Mutable default parameters (`def f(items=[]):`):** Never put `[]` or `{}` directly after `=` in a `def` signature—Python shares that single container across every call!
-4. **Forgetting `.lower()` when checking `"outage" in issue`:** `"API Outage detected"` fails a case-sensitive check unless lowercased first.
+1. **Calling `print()` instead of `return` inside a tool:** Passes `None` back to `run_agent()`.
+2. **Mutable default arguments (`def f(items=[]):`):** Never put `[]` or `{}` after `=` in `def`; Python shares that single container across every call!
+3. **Forgetting `.lower()` before `"outage" in issue`:** `"API Outage"` fails a case-sensitive check.
 
 ### Quick Check Questions
-1. Why does `run_agent` use `range(1, max_steps + 1)` instead of `range(1, max_steps)`? *(Answer: `range(1, stop)` excludes `stop`, so `+ 1` includes `max_steps` itself.)*
+1. Why does `run_agent` use `range(1, max_steps + 1)` instead of `range(1, max_steps)`? *(Answer: `range(1, stop)` excludes `stop`, so `+ 1` includes `max_steps`.)*
 2. What does `" | ".join(["a", "b"])` produce? *(Answer: `"a | b"`.)*
-3. Why does `tool_lookup_user_plan` use `plans.get(..., "free")` instead of `plans[...]`? *(Answer: `.get()` safely returns `"free"` if the email isn't in the dictionary, instead of crashing with `KeyError`.)*
-4. In `action, arg = reason_next_step(...)`, what Python feature splits the returned `tuple[str, str]` into two variables? *(Answer: Tuple unpacking.)*
-5. Why are docstrings and parameter type hints critical on functions exposed as AI agent tools? *(Answer: Agent frameworks inspect them to build the schema and description the LLM uses to call the tool.)*
+3. Why does `tool_lookup_user_plan` use `plans.get(..., "free")`? *(Answer: Safely returns `"free"` when an email is missing instead of raising `KeyError`.)*
+4. Why are docstrings and type hints critical on agent tool functions? *(Answer: Frameworks inspect them to build the schema and instructions sent to the LLM.)*

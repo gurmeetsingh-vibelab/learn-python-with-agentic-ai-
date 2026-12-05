@@ -1,9 +1,17 @@
 """Lesson 03 Example: Python Functions -> Modular Think-Act-Observe (ReAct) Loop.
 
-What this script demonstrates:
-- Part A: Defining a function (`def`), default parameters, keyword arguments, and `return`.
-- Part B: Functions as AI agent tools (`tool_*`), tuple return values & unpacking,
-          dictionary `.get()` lookup, `" | ".join(...)`, and the ReAct loop.
+WHAT WE ARE BUILDING:
+1. Part A demonstrates how Python functions (`def`) accept required and default parameters,
+   compute a result, and hand it back with `return` (including keyword argument overrides).
+2. Part B builds a modular **ReAct (Think -> Act -> Observe)** agent from small, single-purpose
+   functions that investigate why `billing-api` is failing across multiple steps.
+
+HOW THE REACT LOOP WORKS HERE:
+- Step 1 (Think -> Act -> Observe): Sees `"billing"` in goal -> calls `check_health("billing-api")`
+  -> observes `"degraded (503 errors: 12%)"`.
+- Step 2 (Think -> Act -> Observe): Sees `"degraded"` in observation 1 -> calls
+  `check_deploy("billing-api")` -> observes `"v2.14.0 deployed 10m ago by ci-bot"`.
+- Step 3 (Think -> Finish): Combines both observations into a final answer and returns early!
 
 Run this file:
     python module_01_python_agent_foundations/lessons/lesson_03_functions_and_the_agent_loop/example_03.py
@@ -14,7 +22,12 @@ Run this file:
 # PART A: Simple Python Function Basics (Parameters, Defaults, Return)
 # ------------------------------------------------------------------
 def calculate_discounted_price(price: float, discount_percent: int = 10) -> float:
-    """Return final price after applying `discount_percent` (defaults to 10 if omitted)."""
+    """Return final price after applying `discount_percent` (defaults to 10 if omitted).
+
+    Syntax notes:
+    - `price: float` is required; `discount_percent: int = 10` is optional (has `= 10`).
+    - `return` sends the computed float back to the caller (unlike `print()`, which returns None).
+    """
     discount_amount = price * (discount_percent / 100)
     return price - discount_amount
 
@@ -23,13 +36,17 @@ def calculate_discounted_price(price: float, discount_percent: int = 10) -> floa
 # PART B: Functions as Agent Tools & The ReAct Loop
 # ------------------------------------------------------------------
 def tool_check_service_health(service_name: str) -> str:
-    """Check current health status for a named microservice (docstring tells an LLM when to use it)."""
-    # Mini dictionary preview (deep dive in Lesson 05): maps key -> value
+    """Check current health status for a named microservice.
+
+    In agent frameworks (Gemini, OpenAI, FastMCP), this docstring and parameter type
+    (`service_name: str`) are sent to the LLM so it knows when and how to call this tool.
+    """
+    # Mini dictionary preview (covered deeply in Lesson 05): maps service name -> health string.
     statuses = {
         "auth-api": "healthy (latency=18ms)",
         "billing-api": "degraded (503 errors: 12%)",
     }
-    # `.get(key, fallback)` safely returns the fallback string if `service_name` is missing
+    # `.get(key, fallback)` safely returns the fallback string if `service_name` is missing.
     return statuses.get(service_name, f"unknown service '{service_name}'")
 
 
@@ -41,21 +58,25 @@ def tool_get_recent_deploy(service_name: str) -> str:
 
 
 def reason_next_step(goal: str, observations: list[str]) -> tuple[str, str]:
-    """Simulated LLM reasoning step: returns a 2-item tuple `(action_type, argument)`.
+    """Simulated LLM 'Think' step returning a 2-item tuple `(action_type, argument)`.
 
-    `action_type` is either a tool name or `'final_answer'`.
+    `-> tuple[str, str]` means this function packs two strings together inside `(a, b)`
+    so the caller can unpack them in one line (`action, arg = reason_next_step(...)`).
     """
     if len(observations) == 0 and "billing" in goal.lower():
         return ("check_health", "billing-api")
     if len(observations) == 1 and "degraded" in observations[0]:
         return ("check_deploy", "billing-api")
-    # `" | ".join(list)` glues all collected observation strings into one summary string
+    # `" | ".join(list)` glues every string in `observations` together with `" | "` between them.
     summary = " | ".join(observations)
     return ("final_answer", f"Investigation complete: {summary}")
 
 
 def execute_tool(tool_name: str, arg: str) -> str:
-    """Dispatch a tool call by name and return its string observation (never crashes on unknown tools)."""
+    """'Act' step: dispatch `tool_name` to the matching helper function and return its text.
+
+    Notice it returns a readable `"ERROR: Unknown tool ..."` string instead of crashing.
+    """
     if tool_name == "check_health":
         return tool_check_service_health(arg)
     if tool_name == "check_deploy":
@@ -65,21 +86,21 @@ def execute_tool(tool_name: str, arg: str) -> str:
 
 def run_agent(goal: str, max_steps: int = 5) -> str:
     """Run the Think -> Act -> Observe loop until a final answer or `max_steps`."""
-    observations: list[str] = []  # Empty list collecting tool outputs across steps
+    observations: list[str] = []  # Empty list that accumulates tool results step by step
 
-    # `range(1, max_steps + 1)` generates 1, 2, ..., max_steps (inclusive!)
+    # `range(1, max_steps + 1)` includes `max_steps` (`1, 2, 3, 4, 5`).
     for step in range(1, max_steps + 1):
-        # 1. THINK: Tuple unpacking splits `(action_type, argument)` into two variables
+        # 1. THINK: Tuple unpacking splits the returned `(action_type, argument)` into 2 variables.
         action, arg = reason_next_step(goal, observations)
         print(f"[Step {step}] Think -> action={action}, arg={arg}")
 
         if action == "final_answer":
-            return arg  # Exits run_agent() immediately with the final answer
+            return arg  # Exits `run_agent()` immediately with the completed answer
 
-        # 2. ACT: Call the chosen tool function and capture its `return` value
+        # 2. ACT: Call the chosen tool function and capture its `return` string.
         observation = execute_tool(action, arg)
 
-        # 3. OBSERVE: `.append()` saves the tool output so the next Think step can see it
+        # 3. OBSERVE: `.append()` adds `observation` to the end of `observations` for the next Think step.
         print(f"[Step {step}] Observe -> {observation}")
         observations.append(observation)
 
@@ -89,7 +110,7 @@ def run_agent(goal: str, max_steps: int = 5) -> str:
 def main() -> None:
     print("=== PART A: SIMPLE FUNCTION DEMO ===")
     print(f"$100 with default 10% off -> ${calculate_discounted_price(100.0):.2f}")
-    # `discount_percent=25` is a keyword argument overriding the default `10`
+    # Passing `discount_percent=25` by name is a keyword argument overriding the default `10`.
     print(f"$100 with 25% off -> ${calculate_discounted_price(100.0, discount_percent=25):.2f}\n")
 
     print("=== PART B: MODULAR REACT AGENT LOOP ===")
