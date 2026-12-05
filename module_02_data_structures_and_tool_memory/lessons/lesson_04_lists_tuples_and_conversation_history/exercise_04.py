@@ -1,19 +1,21 @@
 """Lesson 04 Exercise: Sliding Window & Audit Record Builder.
 
-WHAT YOU ARE BUILDING:
-Two core memory-management functions used in agent runtimes:
+THE BIG PICTURE:
+This exercise is Step 1 of 3 in the Module 02 Memory & Tool Dispatcher project
+(`project_memory_and_tool_dispatcher`). Here you build the exact list-slicing memory
+trimmer and immutable tuple audit-log recorder that keep an agent's runtime bounded
+and accountable.
+
+THE PROBLEM WE ARE SOLVING:
 1. `trim_history(...)`: pins `messages[0]` (system prompt) and keeps as many recent messages
    as fit inside a total message count limit (`max_total_messages`).
 2. `record_audit_event(...)`: appends an immutable `(step_number, tool_name, success)` tuple
    to an existing `audit_log` list in place.
 
-WHY IT MATTERS:
-Agents need bounded memory so prompts stay within context limits, and immutable audit tuples
-so past tool actions cannot be altered accidentally later in the run.
-
 HOW THE TESTS WORK:
-`run_checks()` uses Python's `assert <condition>` statement. If a function returns the wrong
-value or mutates the wrong type, Python raises `AssertionError` and stops.
+`run_checks()` runs each check and prints `[PASS]` or `[FAIL]`. If a function still raises
+`NotImplementedError`, it prints a `[TODO]` hint and exits with code 1. Once all checks
+pass, a Live Scenario Demo and interactive playground run automatically.
 
 HOW TO SOLVE:
 1. Replace `raise NotImplementedError(...)` inside `trim_history` and `record_audit_event`
@@ -21,6 +23,8 @@ HOW TO SOLVE:
 2. Run this file until you see `All Lesson 04 checks passed!`:
        python module_02_data_structures_and_tool_memory/lessons/lesson_04_lists_tuples_and_conversation_history/exercise_04.py
 """
+
+import sys
 
 
 def trim_history(messages: list[str], max_total_messages: int) -> list[str]:
@@ -70,21 +74,76 @@ def record_audit_event(audit_log: list[tuple[int, str, bool]], tool_name: str, s
 
 
 def run_checks() -> None:
-    """Self-test checks: `assert cond` verifies `cond` is True (otherwise raises AssertionError)."""
+    """Self-test checks: verify both functions and report friendly [PASS]/[FAIL]/[TODO] status."""
     msgs = ["sys", "u1", "a1", "u2", "a2"]
-    assert trim_history(msgs, 3) == ["sys", "u2", "a2"]
-    assert trim_history(msgs, 1) == ["sys"]
-    assert trim_history(msgs, 10) == msgs
-    assert trim_history([], 3) == []
+    try:
+        assert trim_history(msgs, 3) == ["sys", "u2", "a2"], "Expected ['sys', 'u2', 'a2'] for limit 3"
+        print("[PASS] trim_history(msgs, 3) keeps system prompt + 2 newest turns")
+        assert trim_history(msgs, 1) == ["sys"], "Expected ['sys'] for limit 1"
+        print("[PASS] trim_history(msgs, 1) keeps only system prompt")
+        assert trim_history(msgs, 10) == msgs, "Expected full list when limit >= len(msgs)"
+        print("[PASS] trim_history(msgs, 10) keeps all messages")
+        assert trim_history([], 3) == [], "Expected [] for empty input"
+        print("[PASS] trim_history([], 3) handles empty history safely")
 
-    log: list[tuple[int, str, bool]] = []
-    record_audit_event(log, "search_docs", True)
-    record_audit_event(log, "run_sql", False)
-    assert log == [(1, "search_docs", True), (2, "run_sql", False)]
-    # `isinstance(value, tuple)` verifies the stored item is an immutable tuple, not a list.
-    assert isinstance(log[0], tuple)
+        log: list[tuple[int, str, bool]] = []
+        record_audit_event(log, "search_docs", True)
+        record_audit_event(log, "run_sql", False)
+        assert log == [(1, "search_docs", True), (2, "run_sql", False)], f"Unexpected log: {log}"
+        assert isinstance(log[0], tuple), "Each audit entry must be an immutable tuple"
+        print("[PASS] record_audit_event() appends numbered immutable tuples in place")
+    except NotImplementedError as err:
+        print(f"[TODO] {err} — replace the TODO stub in exercise_04.py and re-run.")
+        sys.exit(1)
+    except AssertionError as err:
+        print(f"[FAIL] {err}")
+        sys.exit(1)
+
     print("All Lesson 04 checks passed!")
+
+
+def run_live_demo() -> None:
+    """Demonstrate the learner's functions in a realistic incident-response scenario."""
+    print("\n=== LIVE SCENARIO DEMO: BOUNDED MEMORY & AUDIT LOG ===")
+    session = [
+        "system: You are an Incident Agent.",
+        "user: Check auth latency",
+        "tool: auth p99=120ms",
+        "user: Check billing errors",
+        "tool: billing 5xx=4.2%",
+    ]
+    bounded = trim_history(session, max_total_messages=3)
+    print("Bounded context (limit=3):", bounded)
+
+    audit: list[tuple[int, str, bool]] = []
+    record_audit_event(audit, "query_metrics", True)
+    record_audit_event(audit, "restart_service", False)
+    print("Audit log:", audit)
+
+
+def interactive_playground() -> None:
+    """Interactive playground to test `trim_history()` with custom limits."""
+    print("\n=== INTERACTIVE PLAYGROUND ===")
+    sample = ["system: Rules", "user: Turn 1", "tool: Obs 1", "user: Turn 2", "tool: Obs 2"]
+    print("Sample history has 5 messages. Press Enter for default (3), or 'q' to quit.")
+    while True:
+        try:
+            raw = input("max_total_messages [3] (or 'q'): ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nExiting playground.")
+            break
+        if raw.lower() == "q":
+            break
+        try:
+            limit = 3 if raw == "" else int(raw)
+        except ValueError:
+            print(f"Please enter an integer (got {raw!r}).")
+            continue
+        print("Result:", trim_history(sample, limit))
 
 
 if __name__ == "__main__":
     run_checks()
+    run_live_demo()
+    if (sys.stdin.isatty() and "--no-interactive" not in sys.argv) or "--interactive" in sys.argv:
+        interactive_playground()

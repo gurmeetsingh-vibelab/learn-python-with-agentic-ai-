@@ -1,27 +1,28 @@
 """Lesson 05 Example: Dicts & Sets -> Dynamic Tool Registry & RBAC Enforcement.
 
-WHAT WE ARE BUILDING:
-1. Part A demonstrates core Python dictionary lookups (`d[k]`, `d.get(k, fallback)`),
-   `set()` deduplication, `sorted()` for deterministic output, and set difference (`A - B`).
-2. Part B builds a dynamic AI Agent Tool Registry (`dict`) paired with 3 safety gates:
-   - Gate 1: Reject unknown/hallucinated tool names (`not in registry`).
-   - Gate 2: Enforce Role-Based Access Control (`not in allowed_tools`).
-   - Gate 3: Deduplicate repeated `(tool_name, argument)` calls (`in seen_calls`).
+THE BIG PICTURE:
+This lesson is Step 2 of 3 in building the Module 02 Memory & Tool Dispatcher project
+(`project_memory_and_tool_dispatcher`). After setting up working memory and audit logs
+(Lesson 04), the agent needs a safe way to look up tools (`dict`), enforce role
+permissions (`set`), and block infinite duplicate tool loops (`set` of `tuple`s).
 
-WHY IT MATTERS:
+THE PROBLEM WE ARE SOLVING:
 Hardcoding `if/elif` chains for every tool doesn't scale past a few tools. Storing
 first-class functions in a `dict` lets you add tools without changing the dispatcher,
 while `set` membership gives instant O(1) security and loop-deduplication checks.
 
 HOW IT WORKS:
-1. Store functions without `()` in `registry` so they are referenced, not called yet.
-2. Check all 3 gates in order before invoking `registry[tool_name](argument)`.
-3. Record `(tool_name, argument)` as a hashable `tuple` inside `seen_calls` (`set`).
+1. Part A demonstrates `dict` lookups (`.get()`), `set()` deduplication, `sorted()`,
+   and set difference (`A - B`) using tool metadata and role permissions.
+2. Part B stores function objects without `()` in `registry` and runs 3 safety gates
+   before invoking `registry[tool_name](argument)`.
+3. An interactive sandbox at the end lets you test tool calls against the 3 gates.
 
 Run this file:
     python module_02_data_structures_and_tool_memory/lessons/lesson_05_dicts_sets_and_tool_registries/example_05.py
 """
 
+import sys
 # `Callable` lets us write a type hint for variables/values that are functions.
 from typing import Callable
 
@@ -64,22 +65,58 @@ def dispatch_tool(
     return tool_fn(argument)          # Now invoke it with `(argument)`!
 
 
+def interactive_sandbox(
+    registry: dict[str, Callable[[str], str]],
+    allowed_tools: set[str],
+    seen_calls: set[tuple[str, str]],
+) -> None:
+    """Let the learner dispatch tool calls interactively against the 3 safety gates."""
+    print("\n=== INTERACTIVE SANDBOX: TOOL DISPATCHER ===")
+    print(f"Registered tools: {sorted(registry)} | Allowed for viewer: {sorted(allowed_tools)}")
+    print("Enter 'tool:argument' (e.g. 'search_kb:latency'), Enter for default, or 'q' to quit.")
+
+    while True:
+        try:
+            raw = input("\ntool:argument [search_kb:latency] (or 'q'): ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nExiting sandbox.")
+            break
+
+        if raw.lower() == "q":
+            print("Exiting sandbox.")
+            break
+
+        entry = "search_kb:latency" if raw == "" else raw
+        if ":" not in entry:
+            print("Format must be 'tool:argument' (e.g. 'restart_worker:auth-api').")
+            continue
+
+        name, arg = entry.split(":", 1)
+        result = dispatch_tool(name.strip(), arg.strip(), registry, allowed_tools, seen_calls)
+        print(f"Result -> {result}")
+        print(f"Seen calls so far: {len(seen_calls)}")
+
+
 def main() -> None:
     """Entry point demonstrating dict/set basics and dynamic tool dispatching."""
     # ------------------------------------------------------------------
-    # PART A: Simple Python Basics (Dict lookups & Set deduplication)
+    # PART A: Core Python Basics in the Tool-Dispatch Domain
     # ------------------------------------------------------------------
-    print("=== PART A: SIMPLE DICT & SET BASICS ===")
-    menu_prices = {"coffee": 3.50, "tea": 2.50}
-    print("Coffee price:", menu_prices["coffee"])
+    print("=== PART A: DICT & SET BASICS (TOOL-DISPATCH DOMAIN) ===")
+    tool_docs = {
+        "search_kb": "Look up incident runbooks",
+        "restart_worker": "Restart a production service worker",
+    }
+    print("search_kb doc:", tool_docs["search_kb"])
     # `.get(key, fallback)` safely returns the fallback instead of crashing with KeyError
-    print("Juice price (safe .get):", menu_prices.get("juice", "Not on menu"))
+    print("drop_db doc (safe .get):", tool_docs.get("drop_db", "Unknown tool"))
 
-    raw_tags = ["python", "agents", "python", "rag"]
-    unique_tags = set(raw_tags)  # Converting list -> set erases duplicates automatically
-    # Sets are unordered, so `sorted(unique_tags)` returns a clean alphabetical list
-    print("Unique tags:", sorted(unique_tags))
-    print("Missing permissions:", {"read", "write"} - {"read"}, "\n")
+    requested_tools = ["search_kb", "restart_worker", "search_kb"]
+    unique_requested = set(requested_tools)  # Converting list -> set erases duplicates automatically
+    # Sets are unordered, so `sorted(...)` returns a clean alphabetical list
+    print("Unique requested tools:", sorted(unique_requested))
+    viewer_permissions = {"search_kb"}
+    print("Blocked for viewer (set diff):", unique_requested - viewer_permissions, "\n")
 
     # ------------------------------------------------------------------
     # PART B: Dynamic Tool Registry, RBAC Set & Loop Deduplication
@@ -90,7 +127,6 @@ def main() -> None:
         "search_kb": tool_search_kb,
         "restart_worker": tool_restart_worker,
     }
-    viewer_permissions = {"search_kb"}
     seen_calls: set[tuple[str, str]] = set()  # Empty set MUST use `set()`, NOT `{}` (which is a dict!)
 
     test_calls = [
@@ -105,6 +141,9 @@ def main() -> None:
         result = dispatch_tool(name, arg, registry, viewer_permissions, seen_calls)
         # `{arg!r}` uses repr() formatting so string quotes appear around `'503 spikes'`
         print(f"Call ({name}, {arg!r}) -> {result}")
+
+    if (sys.stdin.isatty() and "--no-interactive" not in sys.argv) or "--interactive" in sys.argv:
+        interactive_sandbox(registry, viewer_permissions, seen_calls)
 
 
 if __name__ == "__main__":

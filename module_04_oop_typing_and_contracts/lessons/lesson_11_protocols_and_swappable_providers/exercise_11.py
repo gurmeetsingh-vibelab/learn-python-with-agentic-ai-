@@ -1,20 +1,20 @@
 """Lesson 11 Exercise: Build Swappable MemoryStore Implementations.
 
-WHAT YOU ARE BUILDING:
-Two independent storage classes (`InMemoryStore` and `ReadOnlyStore`) that satisfy the
-exact same `MemoryStore(Protocol)` contract without inheriting from it:
-1. `InMemoryStore`: mutable key-value dictionary store supporting `save()` and `load()`.
-2. `ReadOnlyStore`: immutable policy store that allows `load()` and blocks `save()` with
-   `PermissionError("Store is read-only")`.
+THE BIG PICTURE:
+This exercise is Step 2 of 3 toward the Typed Agent SDK in
+`project_typed_agent_sdk`. Just as `TypedAgent` swaps `LLMProvider` backends via
+`typing.Protocol`, here you build two swappable `MemoryStore` implementations.
 
-WHY IT MATTERS:
-Agents swap memory backends between unit tests (`InMemoryStore`), immutable policy lookups
-(`ReadOnlyStore`), and production databases (`SQLite`/`Redis`) without changing agent code.
+THE PROBLEM WE ARE SOLVING:
+Agents swap memory backends between unit tests (`InMemoryStore`), immutable
+policy lookups (`ReadOnlyStore`), and production databases (`SQLite`/`Redis`)
+without changing a single line of agent code.
 
 HOW THE TESTS WORK:
-`run_checks()` injects both `InMemoryStore` and `ReadOnlyStore` into `read_from_store(store, key)`,
-verifies missing keys return `None` (not `KeyError`), and runs a `try/except PermissionError`
-negative test to confirm `ReadOnlyStore.save()` forbids writes.
+`run_checks()` injects both `InMemoryStore` and `ReadOnlyStore` into
+`read_from_store(store, key)`, verifies missing keys return `None` (not
+`KeyError`), and runs a negative test confirming `ReadOnlyStore.save()` raises
+`PermissionError`.
 
 HOW TO SOLVE:
 1. Replace `raise NotImplementedError(...)` inside `InMemoryStore.save`,
@@ -23,6 +23,7 @@ HOW TO SOLVE:
        python module_04_oop_typing_and_contracts/lessons/lesson_11_protocols_and_swappable_providers/exercise_11.py
 """
 
+import sys
 from typing import Protocol
 
 
@@ -94,24 +95,79 @@ def read_from_store(store: MemoryStore, key: str) -> str | None:
     return store.load(key)
 
 
-def run_checks() -> None:
-    """Self-test checks: do not modify these assertions."""
-    mem = InMemoryStore()
-    mem.save("last_tool", "search_kb")
-    assert read_from_store(mem, "last_tool") == "search_kb"
-    # Missing key must return None (not raise KeyError)
-    assert read_from_store(mem, "missing") is None
+def _check(label: str, condition: bool) -> None:
+    """Print a friendly [PASS]/[FAIL] line and raise AssertionError on failure."""
+    status = "[PASS]" if condition else "[FAIL]"
+    print(f"{status} {label}")
+    if not condition:
+        raise AssertionError(label)
 
-    ro = ReadOnlyStore({"policy": "v1"})
-    assert read_from_store(ro, "policy") == "v1"
-    # Negative test: confirm ReadOnlyStore.save() blocks writes with PermissionError
+
+def run_checks() -> None:
+    """Self-test checks: verify InMemoryStore and ReadOnlyStore contracts."""
     try:
-        ro.save("policy", "v2")
-        raise AssertionError("Expected PermissionError for ReadOnlyStore.save()")
-    except PermissionError:
-        pass
-    print("All Lesson 11 checks passed!")
+        mem = InMemoryStore()
+        mem.save("last_tool", "search_kb")
+        _check("InMemoryStore save/load round-trip", read_from_store(mem, "last_tool") == "search_kb")
+        _check("InMemoryStore missing key returns None", read_from_store(mem, "missing") is None)
+
+        ro = ReadOnlyStore({"policy": "v1"})
+        _check("ReadOnlyStore loads initial key", read_from_store(ro, "policy") == "v1")
+        blocked = False
+        try:
+            ro.save("policy", "v2")
+        except PermissionError:
+            blocked = True
+        _check("ReadOnlyStore.save() raises PermissionError", blocked)
+    except NotImplementedError as err:
+        print(f"[TODO] {err} — complete the TODO sections above and re-run.")
+        sys.exit(1)
+    print("All Lesson 11 checks passed!\n")
+
+
+def live_scenario_demo() -> None:
+    """Demonstrate swapping MemoryStore backends with `read_from_store`."""
+    print("=== LIVE SCENARIO DEMO ===")
+    mem = InMemoryStore()
+    mem.save("active_env", "staging")
+    ro = ReadOnlyStore({"active_env": "production-locked"})
+    for label, store in [("InMemoryStore", mem), ("ReadOnlyStore", ro)]:
+        print(f"  {label}: active_env = {read_from_store(store, 'active_env')}")
+
+
+def interactive_playground() -> None:
+    """Interactive playground to test InMemoryStore and ReadOnlyStore."""
+    print("\n--- Interactive Playground (Lesson 11) ---")
+    print("Test MemoryStore implementations (Enter=default, q=quit).")
+    mem = InMemoryStore()
+    ro = ReadOnlyStore({"policy": "v1"})
+    while True:
+        try:
+            mode = input("Store [1=InMemoryStore, 2=ReadOnlyStore] (1): ").strip()
+            if mode.lower() == "q":
+                break
+            key = input("Key to save & read [policy]: ").strip()
+            if key.lower() == "q":
+                break
+            key = key or "policy"
+            val = input("Value to save [v2]: ").strip()
+            if val.lower() == "q":
+                break
+            val = val or "v2"
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+
+        target: MemoryStore = ro if mode == "2" else mem
+        try:
+            target.save(key, val)
+            print(f"  Saved! read_from_store -> {read_from_store(target, key)!r}")
+        except PermissionError as err:
+            print(f"  Blocked write ({err}); existing value -> {read_from_store(target, key)!r}")
 
 
 if __name__ == "__main__":
     run_checks()
+    live_scenario_demo()
+    if (sys.stdin.isatty() and "--no-interactive" not in sys.argv) or "--interactive" in sys.argv:
+        interactive_playground()

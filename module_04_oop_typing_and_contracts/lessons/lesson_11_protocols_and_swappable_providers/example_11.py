@@ -1,62 +1,60 @@
-"""Lesson 11 Example: typing.Protocol -> Swappable LLM Providers.
+"""Lesson 11 Example: typing.Protocol -> Swappable LLM & SDK Providers.
 
-WHAT WE ARE BUILDING:
-1. Part A defines a minimal `Notifier(Protocol)` interface and injects two unrelated
-   concrete classes (`EmailNotifier`, `SmsNotifier`) into `send_alert(notifier, text)`
-   with zero inheritance.
-2. Part B defines an `LLMProvider(Protocol)` contract and swaps a `ScriptedMockLLM`
-   (for deterministic unit tests) with a `RuleBasedLLM` (for offline demos) without
-   changing a single line of `ask_agent(...)`.
+THE BIG PICTURE:
+This lesson is Step 2 of 3 toward building the Typed Agent SDK in
+`project_typed_agent_sdk`. After modeling state with `@dataclass` (Step 1),
+you now decouple your agent from specific vendors using `typing.Protocol` and
+dependency injection. Step 3 (Lesson 12) adds runtime JSON schema validation.
 
-WHY IT MATTERS:
-Hardcoding `OpenAIClient()` inside an agent function locks you into one vendor and
-makes unit tests slow and expensive. `Protocol` + dependency injection lets you swap
-real APIs, local models, and $0 offline test doubles seamlessly.
-
-HOW IT WORKS:
-- `Protocol` uses structural typing: any class with matching method names and types
-  satisfies the contract without subclassing.
-- `...` (`Ellipsis`) marks a signature-only method stub inside a `Protocol`.
-- `list(responses)` creates a defensive copy so `.pop(0)` never mutates the caller's list.
+THE PROBLEM WE ARE SOLVING:
+Hardcoding `OpenAIClient()` inside an agent function locks you into one vendor
+and makes unit tests slow and expensive. `Protocol` + dependency injection lets
+you swap real APIs, local models, and $0 offline test doubles seamlessly.
 
 Run this file:
     python module_04_oop_typing_and_contracts/lessons/lesson_11_protocols_and_swappable_providers/example_11.py
 """
 
+import sys
 from typing import Protocol
 
 
 # ------------------------------------------------------------------
-# PART A: Simple Protocol Basics (Notifier Plug Contract)
+# PART A: Structural Typing Basics in the SDK Domain (TelemetrySink)
 # ------------------------------------------------------------------
-class Notifier(Protocol):
-    """Interface contract: any class with `.send(message: str) -> str` matches."""
+class TelemetrySink(Protocol):
+    """Contract: any class with `.emit(event: str) -> str` satisfies this."""
 
-    # `...` (Ellipsis) marks an interface method stub with no implementation body.
-    def send(self, message: str) -> str: ...
-
-
-class EmailNotifier:
-    """Notice: does NOT inherit from Notifier (structural typing!)."""
-
-    def send(self, message: str) -> str:
-        return f"[Email] {message}"
+    # `...` (Ellipsis) marks a signature-only method stub inside a `Protocol`.
+    def emit(self, event: str) -> str: ...
 
 
-class SmsNotifier:
-    """Also does NOT inherit from Notifier, yet satisfies the same contract."""
+class ConsoleSink:
+    """Notice: does NOT inherit from TelemetrySink (structural typing!)."""
 
-    def send(self, message: str) -> str:
-        return f"[SMS] {message}"
+    def emit(self, event: str) -> str:
+        return f"[ConsoleSink] {event}"
 
 
-def send_alert(notifier: Notifier, text: str) -> str:
-    """Accept any `Notifier`-compatible object via dependency injection."""
-    return notifier.send(text)
+class BufferSink:
+    """Also does NOT inherit from TelemetrySink, yet satisfies the contract."""
+
+    def __init__(self) -> None:
+        # Leading `_` signals `_events` is internal state managed by `emit()`.
+        self._events: list[str] = []
+
+    def emit(self, event: str) -> str:
+        self._events.append(event)
+        return f"[BufferSink #{len(self._events)}] {event}"
+
+
+def record_sdk_event(sink: TelemetrySink, event: str) -> str:
+    """Accept any `TelemetrySink`-compatible object via dependency injection."""
+    return sink.emit(event)
 
 
 # ------------------------------------------------------------------
-# PART B: Swappable LLMProvider Protocol for Agents
+# PART B: Swappable `LLMProvider` Protocol for Agents
 # ------------------------------------------------------------------
 class LLMProvider(Protocol):
     """Any class with `.generate(prompt: str) -> str` satisfies this contract."""
@@ -68,14 +66,13 @@ class ScriptedMockLLM:
     """Offline test double returning pre-scripted answers in FIFO order."""
 
     def __init__(self, responses: list[str]) -> None:
-        # Defensive copy with `list(responses)`: `.pop(0)` below will mutate
+        # Defensive copy with `list(responses)`: `.pop(0)` below mutates
         # `self._responses`, NOT the caller's original list!
-        # Leading `_` signals `self._responses` is an internal private detail.
         self._responses = list(responses)
 
     def generate(self, prompt: str) -> str:
         """Return the next scripted reply, or a safe fallback once exhausted."""
-        # Empty guard: `if not self._responses:` prevents `IndexError` on `.pop(0)`.
+        # Empty guard prevents `IndexError` on `.pop(0)`.
         if not self._responses:
             return '{"action": "final_answer", "text": "No scripted responses left."}'
         return self._responses.pop(0)
@@ -96,10 +93,36 @@ def ask_agent(prompt: str, llm: LLMProvider) -> str:
     return llm.generate(prompt)
 
 
+def interactive_sandbox() -> None:
+    """Let the learner swap providers and test prompts interactively."""
+    print("\n--- Interactive Sandbox (Lesson 11) ---")
+    print("Swap LLMProvider implementations on `ask_agent` (Enter=default, q=quit).")
+    mock_llm = ScriptedMockLLM(['{"action": "call_tool", "tool": "check_health"}'])
+    rule_llm = RuleBasedLLM()
+
+    while True:
+        try:
+            choice = input("Provider [1=ScriptedMockLLM, 2=RuleBasedLLM] (2): ").strip()
+            if choice.lower() == "q":
+                break
+            provider: LLMProvider = mock_llm if choice == "1" else rule_llm
+
+            prompt = input("Prompt [Customer billing issue]: ").strip()
+            if prompt.lower() == "q":
+                break
+            prompt = prompt or "Customer billing issue"
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+
+        print("  ask_agent ->", ask_agent(prompt, provider))
+
+
 def main() -> None:
-    print("=== PART A: SIMPLE PROTOCOL BASICS ===")
-    print(send_alert(EmailNotifier(), "Deployment succeeded"))
-    print(send_alert(SmsNotifier(), "Deployment succeeded"), "\n")
+    print("=== PART A: PROTOCOL BASICS (TELEMETRY SINK) ===")
+    buf_sink = BufferSink()
+    print(record_sdk_event(ConsoleSink(), "agent.started"))
+    print(record_sdk_event(buf_sink, "agent.finished"), "\n")
 
     print("=== PART B: SWAPPABLE LLM PROVIDERS ===")
     mock_llm = ScriptedMockLLM(['{"action": "call_tool", "tool": "check_health"}'])
@@ -108,6 +131,9 @@ def main() -> None:
     # The exact same `ask_agent` function runs cleanly with both providers!
     print("Using ScriptedMockLLM ->", ask_agent("Check API", mock_llm))
     print("Using RuleBasedLLM    ->", ask_agent("Customer billing issue", rule_llm))
+
+    if (sys.stdin.isatty() and "--no-interactive" not in sys.argv) or "--interactive" in sys.argv:
+        interactive_sandbox()
 
 
 if __name__ == "__main__":

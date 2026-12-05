@@ -1,27 +1,28 @@
 """Lesson 04 Example: Lists & Tuples -> Sliding Conversation History & Audit Logs.
 
-WHAT WE ARE BUILDING:
-1. Part A demonstrates core Python `list` operations (indexing `[0]` / `[-1]`, slicing `[-2:]`,
-   `.append()`, `len()`) and `tuple` immutability + unpacking (`student, score = record`).
-2. Part B applies those exact tools to two real AI Agent problems:
-   - `apply_sliding_window()`: keeps index `0` (the system prompt) pinned forever while
-     retaining only the newest `max_recent_turns` messages.
-   - An immutable `(step, action, outcome)` audit log unpacked cleanly in a `for` loop.
+THE BIG PICTURE:
+This lesson is Step 1 of 3 in building the Module 02 Memory & Tool Dispatcher project
+(`project_memory_and_tool_dispatcher`). Before an agent can dispatch tools or budget tokens,
+it needs ordered working memory (a `list` of messages) and a tamper-resistant audit log
+(a `list` of immutable `tuple` records).
 
-WHY IT MATTERS:
+THE PROBLEM WE ARE SOLVING:
 LLMs are stateless—your Python runtime must resend conversation history on every turn.
 Without a sliding window, long sessions blow past context limits and waste tokens; without
 immutable tuple audit records, historical tool logs could be mutated accidentally.
 
 HOW IT WORKS:
-1. Check `if not messages:` so an empty list never crashes on `messages[0]`.
-2. Split `messages[0]` (system prompt) from `messages[1:]` (conversation turns).
-3. Guard `max_recent_turns <= 0` (avoiding Python's `-0:` slicing trap).
-4. Concatenate `[system_message] + conversation[-max_recent_turns:]`.
+1. Part A introduces core `list` operations (`[0]`, `[-1]`, `[-2:]`, `.append()`, `len()`)
+   and `tuple` unpacking (`step, tool, status = entry`) using agent messages and logs.
+2. Part B applies those tools to `apply_sliding_window()` (pinning index `0` as the system
+   prompt while keeping only the newest `max_recent_turns` messages) and an audit trail.
+3. An interactive sandbox at the end lets you experiment with different window sizes.
 
 Run this file:
     python module_02_data_structures_and_tool_memory/lessons/lesson_04_lists_tuples_and_conversation_history/example_04.py
 """
+
+import sys
 
 
 def apply_sliding_window(messages: list[str], max_recent_turns: int) -> list[str]:
@@ -46,30 +47,63 @@ def apply_sliding_window(messages: list[str], max_recent_turns: int) -> list[str
     return [system_message] + conversation[-max_recent_turns:]
 
 
+def interactive_sandbox(history: list[str]) -> None:
+    """Let the learner test sliding-window sizes and append new turns interactively."""
+    print("\n=== INTERACTIVE SANDBOX: SLIDING WINDOW ===")
+    print("Test how `apply_sliding_window()` trims a 6-message agent history.")
+    print("Enter a window size (e.g. 0, 2, 4), press Enter for default (2), or 'q' to quit.")
+
+    while True:
+        try:
+            raw = input("\nmax_recent_turns [2] (or 'q' to quit): ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nExiting sandbox.")
+            break
+
+        if raw.lower() == "q":
+            print("Exiting sandbox.")
+            break
+
+        turns = 2 if raw == "" else None
+        if turns is None:
+            try:
+                turns = int(raw)
+            except ValueError:
+                print(f"Invalid integer {raw!r}. Enter a whole number like 2, or 'q' to quit.")
+                continue
+
+        windowed = apply_sliding_window(history, max_recent_turns=turns)
+        print(f"Kept {len(windowed)}/{len(history)} messages (max_recent_turns={turns}):")
+        for idx, msg in enumerate(windowed):
+            print(f"  [{idx}] {msg}")
+
+
 def main() -> None:
     """Entry point (`-> None` means main() prints output and returns nothing)."""
     # ------------------------------------------------------------------
-    # PART A: Simple Python Basics (Lists, Indexing, Slicing, Tuples)
+    # PART A: Core Python Basics in the Agent Memory Domain
     # ------------------------------------------------------------------
-    print("=== PART A: SIMPLE LIST & TUPLE BASICS ===")
-    tasks = ["read_notes", "run_example"]
-    tasks.append("solve_exercise")          # `.append()` mutates `tasks` in place at the end
-    print("All tasks:", tasks)
-    print("Total tasks len(tasks):", len(tasks))
-    print("First task (index 0):", tasks[0])
-    print("Last task (index -1):", tasks[-1])
-    print("Last 2 tasks (slice [-2:]):", tasks[-2:])
+    print("=== PART A: LIST & TUPLE BASICS (AGENT MEMORY DOMAIN) ===")
+    recent_messages = [
+        "system: Never expose API keys.",
+        "user: Check auth service",
+    ]
+    recent_messages.append("tool: auth-api=healthy")  # `.append()` mutates the list in place
+    print("Working memory:", recent_messages)
+    print("Message count len():", len(recent_messages))
+    print("Pinned system prompt [0]:", recent_messages[0])
+    print("Newest observation [-1]:", recent_messages[-1])
+    print("Last 2 turns (slice [-2:]):", recent_messages[-2:])
 
     # Tuple = immutable (locked) record; unpacking splits positions into named variables
-    record = ("Asha", 100)
-    student, score = record
-    print(f"Tuple unpacked -> student={student}, score={score}\n")
+    audit_entry = (1, "query_metrics", "ok")
+    step, tool_name, status = audit_entry
+    print(f"Audit tuple unpacked -> step={step}, tool={tool_name}, status={status}\n")
 
     # ------------------------------------------------------------------
     # PART B: Agent Sliding Context Window & Immutable Audit Log
     # ------------------------------------------------------------------
     print("=== PART B: AGENT CONTEXT WINDOW & AUDIT LOG ===")
-    # Stateless LLMs require resending relevant history on every turn.
     history = [
         "system: You are an Ops Agent. Never expose secrets.",
         "user: Check auth service",
@@ -95,6 +129,9 @@ def main() -> None:
     # Tuple unpacking right inside the `for` loop header:
     for step, action, outcome in audit_log:
         print(f"  Step {step}: {action} -> {outcome}")
+
+    if (sys.stdin.isatty() and "--no-interactive" not in sys.argv) or "--interactive" in sys.argv:
+        interactive_sandbox(history)
 
 
 # Only run `main()` when this file is executed directly (not when imported by another script).

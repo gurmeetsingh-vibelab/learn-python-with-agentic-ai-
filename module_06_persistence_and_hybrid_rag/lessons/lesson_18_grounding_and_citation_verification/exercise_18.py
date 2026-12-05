@@ -1,15 +1,16 @@
 r"""Lesson 18 Exercise: Citation Extractor & Fabricated-Citation Guard.
 
-WHAT WE ARE BUILDING:
-- `extract_citations`: Extracts `[chunk_id]` tags from text and removes duplicates
-  while preserving first-seen order.
-- `verify_citations`: A deterministic gate returning `(bool, str)` that rejects
-  answers with no citations or any fabricated ID not in `retrieved_ids`.
+THE BIG PICTURE:
+- This exercise is Step 3 of 3 in building the Hybrid RAG Copilot
+  (`project_hybrid_rag_copilot`).
+- You are building `extract_citations` and `verify_citations`, the
+  deterministic citation guard that blocks ungrounded or fabricated answers.
 
-WHY IT MATTERS:
-- `list(set(matches))` scrambles citation order, and `{}` creates a `dict` instead
-  of a `set`. Mastering `set()` + `ordered` list deduplication and set difference
-  (`-`) is essential for reliable citation pipelines.
+THE PROBLEM WE ARE SOLVING:
+- `list(set(matches))` scrambles citation order, and `{}` creates a `dict`
+  instead of a `set`.
+- Without deterministic set-difference validation (`set(cited) - retrieved_ids`),
+  an LLM can cite `[doc_99]` that was never retrieved.
 
 HOW IT WORKS:
 1. `extract_citations` uses `re.findall(r"\[([a-zA-Z0-9_]+)\]", text)` (raw string,
@@ -20,11 +21,12 @@ HOW IT WORKS:
 How to solve:
 1. Replace `raise NotImplementedError(...)` in `extract_citations` and
    `verify_citations` with your implementation.
-2. Run this file to verify against the built-in `assert` checks:
+2. Run this file to verify against the built-in checks:
        python module_06_persistence_and_hybrid_rag/lessons/lesson_18_grounding_and_citation_verification/exercise_18.py
 """
 
-import re  # Built-in regular expression module
+import re   # Built-in regular expression module
+import sys  # Used for `sys.exit(1)`, `sys.stdin.isatty()`, and `sys.argv`
 
 
 def extract_citations(text: str) -> list[str]:
@@ -64,22 +66,64 @@ def verify_citations(answer: str, retrieved_ids: set[str]) -> tuple[bool, str]:
     raise NotImplementedError("Implement verify_citations()")
 
 
+def live_scenario_demo() -> None:
+    """Demonstrate the learner's citation guard on sample copilot drafts."""
+    print("\n--- Live Scenario Demo: Citation Guard ---")
+    retrieved = {"doc_1", "doc_2"}
+    for draft in ("Scale workers [doc_1] and verify [doc_2].", "Use magic flag [doc_99]."):
+        print(f"Draft: {draft!r} -> {verify_citations(draft, retrieved)}")
+
+
+def interactive_playground() -> None:
+    """Interactive playground to test extract_citations and verify_citations."""
+    print("\n--- Interactive Citation Playground (Enter for default, 'q' to quit) ---")
+    retrieved = {"doc_1", "doc_2"}
+    print("Valid retrieved IDs:", sorted(retrieved))
+    default_ans = "Refunds up to $100 are auto-approved [doc_1]."
+    while True:
+        try:
+            ans = input(f"Draft answer [{default_ans}] (or 'q'): ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nExiting playground.")
+            break
+        if ans.lower() == "q":
+            break
+        ans = ans or default_ans
+        print("  -> extract_citations:", extract_citations(ans))
+        print("  -> verify_citations :", verify_citations(ans, retrieved))
+
+
 def run_checks() -> None:
-    """Self-test checks: `assert` verifies extraction order, empty cases, and gate rules."""
-    assert extract_citations("See [doc_2], [doc_1], and again [doc_2].") == ["doc_2", "doc_1"], (
-        "Must deduplicate while keeping first-seen order"
-    )
-    assert extract_citations("No tags here.") == [], "Text without tags must return []"
+    """Run friendly [PASS]/[FAIL] checks for extract_citations and verify_citations."""
+    try:
+        c1 = extract_citations("See [doc_2], [doc_1], and again [doc_2].")
+        c2 = extract_citations("No tags here.")
+        ok1, msg1 = verify_citations("Policy allows 14-day refunds [doc_1].", {"doc_1", "doc_2"})
+        ok2, msg2 = verify_citations("Policy allows refunds.", {"doc_1"})
+        ok3, msg3 = verify_citations("See [doc_9] and [doc_1].", {"doc_1"})
+    except NotImplementedError as exc:
+        print(f"[TODO] {exc} — complete the TODO functions in exercise_18.py and re-run.")
+        sys.exit(1)
 
-    ok1, msg1 = verify_citations("Policy allows 14-day refunds [doc_1].", {"doc_1", "doc_2"})
-    assert (ok1, msg1) == (True, "OK"), "Valid cited ID must pass verification"
+    results = [
+        ("Deduplicate preserving first-seen order", c1 == ["doc_2", "doc_1"]),
+        ("Return [] when no citation tags exist", c2 == []),
+        ("Valid cited ID passes verification", (ok1, msg1) == (True, "OK")),
+        ("Uncited answer rejected as Missing", ok2 is False and "Missing" in msg2),
+        ("Unknown [doc_9] flagged as fabricated", ok3 is False and "doc_9" in msg3),
+    ]
+    failed = False
+    for label, ok in results:
+        print(f"[{'PASS' if ok else 'FAIL'}] {label}")
+        if not ok:
+            failed = True
+    if failed:
+        sys.exit(1)
 
-    ok2, msg2 = verify_citations("Policy allows refunds.", {"doc_1"})
-    assert ok2 is False and "Missing" in msg2, "Uncited answer must be rejected as Missing"
-
-    ok3, msg3 = verify_citations("See [doc_9] and [doc_1].", {"doc_1"})
-    assert ok3 is False and "doc_9" in msg3, "Unknown tag [doc_9] must be flagged as fabricated"
     print("All Lesson 18 checks passed!")
+    live_scenario_demo()
+    if (sys.stdin.isatty() and "--no-interactive" not in sys.argv) or "--interactive" in sys.argv:
+        interactive_playground()
 
 
 if __name__ == "__main__":

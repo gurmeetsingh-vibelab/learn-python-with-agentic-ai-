@@ -1,12 +1,13 @@
 """Lesson 19 Exercise: Implement a Cyclic MiniGraph with Recursion Guard.
 
-WHAT WE ARE BUILDING:
-  Your own `MiniGraph` cyclic state-graph runner supporting `add_node`, `add_edge`,
-  `add_conditional_edge`, and `run(..., max_steps=10)`.
+THE BIG PICTURE:
+  This is Step 1 of 3 for Module 07's **MCP & HITL Ops Agent** (`project_mcp_hitl_ops_agent`).
+  You are building the cyclic state-graph engine that will later orchestrate MCP
+  tool calls (Lesson 20) and pause for human approval (Lesson 21).
 
-WHY IT MATTERS:
-  Understanding how nodes, routers, and recursion limits work under the hood
-  removes all mystery from LangGraph's `StateGraph` and `recursion_limit`.
+THE PROBLEM WE ARE SOLVING:
+  An ops agent needs to retry failed remediation steps via conditional routers while
+  guaranteeing an infinite loop is stopped cleanly at `max_steps`.
 
 HOW IT WORKS:
   1. Store node functions in `self._nodes`, fixed transitions in `self._edges`,
@@ -14,11 +15,6 @@ HOW IT WORKS:
   2. In `run()`, loop `while current != END`: check `steps >= max_steps` BEFORE
      invoking `self._nodes[current](state)`, then pick the next node from
      `_routers` (if present) or `_edges.get(current, END)`.
-
-How to solve:
-1. Complete `MiniGraph` (`add_node`, `add_edge`, `add_conditional_edge`, `run`).
-2. Run this file to verify:
-       python module_07_graphs_mcp_and_hitl/lessons/lesson_19_cyclic_state_graphs_and_routers/exercise_19.py
 
 Worked usage example (once implemented):
     >>> g = MiniGraph()
@@ -28,20 +24,16 @@ Worked usage example (once implemented):
     {'count': 2}
 """
 
+import sys
 from typing import Callable
 
-# Sentinel string returned by routers (or defaulted by `.get(current, END)`)
-# to tell `MiniGraph.run()` when execution should terminate.
-END = "END"
+END = "END"  # Sentinel returned by routers or `.get(current, END)` to stop execution.
 
 
 class MiniGraph:
     """Minimal cyclic state graph with fixed edges, conditional routers, and step guard."""
 
     def __init__(self) -> None:
-        # `_nodes` maps node_name -> function(state) -> updated_state.
-        # `_edges` maps source_node -> fixed next_node_name.
-        # `_routers` maps source_node -> router(state) -> next_node_name.
         self._nodes: dict[str, Callable[[dict[str, object]], dict[str, object]]] = {}
         self._edges: dict[str, str] = {}
         self._routers: dict[str, Callable[[dict[str, object]], str]] = {}
@@ -59,7 +51,7 @@ class MiniGraph:
         """Connect `src` unconditionally to `dst`.
 
         Example:
-            graph.add_edge("plan", "execute")  # Always move from "plan" to "execute"
+            graph.add_edge("plan", "execute")
         """
         # TODO: Store `dst` in `self._edges`
         raise NotImplementedError("Implement add_edge()")
@@ -78,46 +70,88 @@ class MiniGraph:
 
         Step-by-step hints:
         1. `state = dict(initial_state)`, `current = start`, `steps = 0`.
-           (Shallow-copy `initial_state` so the caller's original dict is not mutated.)
         2. `while current != END:`
-           - Check `if steps >= max_steps: raise RuntimeError("Recursion limit exceeded")`
-             BEFORE running the node so at most `max_steps` executions happen.
-           - Increment `steps += 1`
-           - Update `state = self._nodes[current](state)`
-           - Choose next: `self._routers[current](state)` if `current in self._routers` else `self._edges.get(current, END)`
-             (Conditional routers take precedence over fixed edges; missing edges default to `END`.)
+           - Check `if steps >= max_steps: raise RuntimeError("Recursion limit exceeded")` BEFORE running node.
+           - Increment `steps += 1` and update `state = self._nodes[current](state)`.
+           - Next node: `self._routers[current](state)` if `current in self._routers` else `self._edges.get(current, END)`.
         3. Return `state`.
-
-        Example trace for `inc` looping 3 times (`n` starts at 0):
-            Step 1: n=0 -> n=1 -> router returns "inc"
-            Step 2: n=1 -> n=2 -> router returns "inc"
-            Step 3: n=2 -> n=3 -> router returns END -> returns {"n": 3}
         """
         # TODO: Implement run
         raise NotImplementedError("Implement run()")
 
 
 def run_checks() -> None:
-    """Self-test checks: do not modify these assertions."""
-    # Check 1: Conditional cycle runs until `n >= 3`, then exits via `END`.
-    g = MiniGraph()
-    g.add_node("inc", lambda s: {**s, "n": int(s["n"]) + 1})  # type: ignore[arg-type]
-    g.add_conditional_edge("inc", lambda s: END if int(s["n"]) >= 3 else "inc")  # type: ignore[arg-type]
-
-    out = g.run("inc", {"n": 0}, max_steps=5)
-    assert out["n"] == 3  # 3 iterations (0->1->2->3) within max_steps=5
-
-    # Check 2: Verify an unbounded cycle (`loop -> loop`) stops at `max_steps` with RuntimeError.
-    bad = MiniGraph()
-    bad.add_node("loop", lambda s: s)
-    bad.add_edge("loop", "loop")
+    """Self-test checks: verify MiniGraph methods with friendly pass/fail output."""
     try:
-        bad.run("loop", {}, max_steps=3)
-        raise AssertionError("Expected RuntimeError on infinite graph loop")
-    except RuntimeError:
-        pass  # Expected: guard triggered once `steps` reached `max_steps=3`
+        # Check 1: Conditional cycle runs until `n >= 3`, then exits via `END`.
+        g = MiniGraph()
+        g.add_node("inc", lambda s: {**s, "n": int(s["n"]) + 1})  # type: ignore[arg-type]
+        g.add_conditional_edge("inc", lambda s: END if int(s["n"]) >= 3 else "inc")  # type: ignore[arg-type]
+        out = g.run("inc", {"n": 0}, max_steps=5)
+        assert out["n"] == 3, f"Expected n=3, got {out['n']}"
+        print("[PASS] Check 1: Conditional cycle exited cleanly at n=3")
+
+        # Check 2: Unbounded cycle (`loop -> loop`) stops at `max_steps` with RuntimeError.
+        bad = MiniGraph()
+        bad.add_node("loop", lambda s: s)
+        bad.add_edge("loop", "loop")
+        try:
+            bad.run("loop", {}, max_steps=3)
+            raise AssertionError("Expected RuntimeError on infinite graph loop")
+        except RuntimeError:
+            print("[PASS] Check 2: Recursion guard raised RuntimeError at max_steps=3")
+    except NotImplementedError as exc:
+        print(f"[TODO] {exc} — complete the TODOs in MiniGraph and re-run.")
+        sys.exit(1)
+    except AssertionError as exc:
+        print(f"[FAIL] {exc}")
+        sys.exit(1)
     print("All Lesson 19 checks passed!")
+
+
+def live_demo() -> None:
+    """Run a short Ops retry scenario using the learner's MiniGraph."""
+    print("\n--- LIVE SCENARIO DEMO: OPS RETRY GRAPH ---")
+    ops = MiniGraph()
+    ops.add_node("diagnose", lambda s: {**s, "attempts": 0, "ok": False})
+    ops.add_node("retry", lambda s: {**s, "attempts": int(s["attempts"]) + 1, "ok": int(s["attempts"]) + 1 >= 2})  # type: ignore[arg-type]
+    ops.add_edge("diagnose", "retry")
+    ops.add_conditional_edge("retry", lambda s: END if s["ok"] else "retry")
+    result = ops.run("diagnose", {"service": "checkout-api"}, max_steps=6)
+    print(f"Recovered {result['service']} in {result['attempts']} attempts (ok={result['ok']}).")
+
+
+def interactive_playground() -> None:
+    """Interactive playground to test retry targets against max_steps."""
+    print("\n--- INTERACTIVE PLAYGROUND (Enter for defaults, 'q' to quit) ---")
+    while True:
+        try:
+            raw_target = input("Target attempts to recover [2]: ").strip()
+            if raw_target.lower() == "q":
+                break
+            raw_max = input("Max steps limit [5]: ").strip()
+            if raw_max.lower() == "q":
+                break
+            target, max_steps = int(raw_target or "2"), int(raw_max or "5")
+        except (EOFError, KeyboardInterrupt):
+            print("\nExiting playground.")
+            break
+        except ValueError:
+            print("Enter valid integers.")
+            continue
+
+        g = MiniGraph()
+        g.add_node("retry", lambda s: {**s, "attempts": int(s["attempts"]) + 1})  # type: ignore[arg-type]
+        g.add_conditional_edge("retry", lambda s, t=target: END if int(s["attempts"]) >= t else "retry")  # type: ignore[arg-type]
+        try:
+            out = g.run("retry", {"attempts": 0}, max_steps=max_steps)
+            print(f"Finished cleanly: attempts={out['attempts']}")
+        except RuntimeError as err:
+            print(f"Stopped by guard: {err}")
 
 
 if __name__ == "__main__":
     run_checks()
+    live_demo()
+    if (sys.stdin.isatty() and "--no-interactive" not in sys.argv) or "--interactive" in sys.argv:
+        interactive_playground()

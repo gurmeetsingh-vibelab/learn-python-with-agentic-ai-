@@ -1,18 +1,20 @@
 """Lesson 12 Exercise: Validate Structured Refund Tool Arguments.
 
-WHAT YOU ARE BUILDING:
-`validate_refund_request(payload)` — a runtime schema validator for a billing refund tool
-that checks types, rejects `bool` values disguised as numbers, enforces `0.0 < amount <= 500.0`,
-validates allowed enum strings, and normalizes whitespace.
+THE BIG PICTURE:
+This exercise is Step 3 of 3 toward the Typed Agent SDK in
+`project_typed_agent_sdk`. Just as the SDK's `parse_and_validate_action`
+protects tool execution, here you build `validate_refund_request(payload)`.
 
-WHY IT MATTERS:
-If an LLM outputs `{"amount_usd": true}`, forgetting `isinstance(amount, bool)` lets
-`float(True)` silently issue a `$1.00` refund! Strict runtime gates prevent bad tool calls.
+THE PROBLEM WE ARE SOLVING:
+If an LLM outputs `{"amount_usd": true}`, forgetting `isinstance(amount, bool)`
+lets `float(True)` silently issue a `$1.00` refund! Strict runtime gates check
+types, reject `bool` disguised as numbers, enforce `0.0 < amount <= 500.0`,
+validate allowed enums, and normalize whitespace.
 
 HOW THE TESTS WORK:
-`run_checks()` tests one valid input (checking `" ORD-101 "` trims to `"ORD-101"` and
-`49` normalizes to `49.0`) plus 5 invalid cases (whitespace-only `order_id`, `True` for
-`amount_usd`, `650` over limit, `0` non-positive, and `"changed_mind"` invalid enum).
+`run_checks()` tests one valid input (trimming `" ORD-101 "` -> `"ORD-101"` and
+normalizing `49` -> `49.0`) plus 5 invalid cases (whitespace `order_id`, `True`
+for `amount_usd`, `650` over limit, `0` non-positive, and `"changed_mind"` enum).
 
 HOW TO SOLVE:
 1. Replace `raise NotImplementedError(...)` inside `validate_refund_request`
@@ -20,6 +22,8 @@ HOW TO SOLVE:
 2. Run this file to verify:
        python module_04_oop_typing_and_contracts/lessons/lesson_12_typing_and_schema_validation/exercise_12.py
 """
+
+import sys
 
 
 def validate_refund_request(payload: dict[str, object]) -> tuple[bool, dict[str, object] | str]:
@@ -55,31 +59,84 @@ def validate_refund_request(payload: dict[str, object]) -> tuple[bool, dict[str,
     raise NotImplementedError("Implement validate_refund_request()")
 
 
-def run_checks() -> None:
-    """Self-test checks: do not modify these assertions."""
-    ok, res = validate_refund_request(
-        {"order_id": " ORD-101 ", "amount_usd": 49, "reason": "duplicate_charge"}
-    )
-    # Valid input returns (True, normalized_dict) with trimmed order_id & float amount
-    assert ok is True
-    assert res == {"order_id": "ORD-101", "amount_usd": 49.0, "reason": "duplicate_charge"}
+def _check(label: str, condition: bool) -> None:
+    """Print a friendly [PASS]/[FAIL] line and raise AssertionError on failure."""
+    status = "[PASS]" if condition else "[FAIL]"
+    print(f"{status} {label}")
+    if not condition:
+        raise AssertionError(label)
 
-    # Each bad case tests a different runtime validation guard:
-    # 1) whitespace-only order_id, 2) bool-as-int trap (`True`),
-    # 3) amount > 500.0, 4) amount <= 0, 5) unsupported enum value
-    bad_cases = [
-        {"order_id": "   ", "amount_usd": 10, "reason": "cancelled"},
-        {"order_id": "ORD-1", "amount_usd": True, "reason": "cancelled"},
-        {"order_id": "ORD-1", "amount_usd": 650, "reason": "cancelled"},
-        {"order_id": "ORD-1", "amount_usd": 0, "reason": "cancelled"},
-        {"order_id": "ORD-1", "amount_usd": 20, "reason": "changed_mind"},
-    ]
-    for case in bad_cases:
-        ok, err = validate_refund_request(case)
-        assert ok is False, f"Expected failure for {case}"
-        assert isinstance(err, str) and len(err) > 0
-    print("All Lesson 12 checks passed!")
+
+def run_checks() -> None:
+    """Self-test checks: verify valid normalization and all 5 invalid guards."""
+    try:
+        ok, res = validate_refund_request(
+            {"order_id": " ORD-101 ", "amount_usd": 49, "reason": "duplicate_charge"}
+        )
+        _check("valid request returns ok=True", ok is True)
+        _check(
+            "valid request trims order_id and converts amount to float",
+            res == {"order_id": "ORD-101", "amount_usd": 49.0, "reason": "duplicate_charge"},
+        )
+
+        bad_cases = [
+            ("whitespace order_id", {"order_id": "   ", "amount_usd": 10, "reason": "cancelled"}),
+            ("bool-as-int trap (True)", {"order_id": "ORD-1", "amount_usd": True, "reason": "cancelled"}),
+            ("amount over 500.0 limit", {"order_id": "ORD-1", "amount_usd": 650, "reason": "cancelled"}),
+            ("non-positive amount (0)", {"order_id": "ORD-1", "amount_usd": 0, "reason": "cancelled"}),
+            ("unsupported reason enum", {"order_id": "ORD-1", "amount_usd": 20, "reason": "changed_mind"}),
+        ]
+        for label, case in bad_cases:
+            ok, err = validate_refund_request(case)
+            _check(f"rejects {label}", ok is False and isinstance(err, str) and len(err) > 0)
+    except NotImplementedError as err:
+        print(f"[TODO] {err} — complete the TODO section above and re-run.")
+        sys.exit(1)
+    print("All Lesson 12 checks passed!\n")
+
+
+def live_scenario_demo() -> None:
+    """Run a short live refund-validation demo using the learner's validator."""
+    print("=== LIVE SCENARIO DEMO ===")
+    sample = {"order_id": " ORD-900 ", "amount_usd": 125, "reason": "damaged_item"}
+    ok, result = validate_refund_request(sample)
+    print(f"Input:  {sample}")
+    print(f"Output: ok={ok}, result={result}")
+
+
+def interactive_playground() -> None:
+    """Interactive playground to test custom refund payloads."""
+    print("\n--- Interactive Playground (Lesson 12) ---")
+    print("Test validate_refund_request() (Enter=default, q=quit).")
+    while True:
+        try:
+            order_id = input("order_id [ORD-202]: ").strip()
+            if order_id.lower() == "q":
+                break
+            order_id = order_id or "ORD-202"
+
+            raw_amt = input("amount_usd [49.5]: ").strip()
+            if raw_amt.lower() == "q":
+                break
+            amount: object = float(raw_amt) if raw_amt else 49.5
+
+            reason = input("reason (duplicate_charge/damaged_item/cancelled) [cancelled]: ").strip()
+            if reason.lower() == "q":
+                break
+            reason = reason or "cancelled"
+        except ValueError:
+            print("  Please enter a numeric amount (e.g. 49.5).")
+            continue
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+
+        ok, out = validate_refund_request({"order_id": order_id, "amount_usd": amount, "reason": reason})
+        print(f"  -> ok={ok}, result={out}")
 
 
 if __name__ == "__main__":
     run_checks()
+    live_scenario_demo()
+    if (sys.stdin.isatty() and "--no-interactive" not in sys.argv) or "--interactive" in sys.argv:
+        interactive_playground()

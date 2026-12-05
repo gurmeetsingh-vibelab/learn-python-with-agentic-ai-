@@ -1,30 +1,24 @@
 """Lesson 12 Example: Runtime Schema Validation & LLM Self-Correction Loop.
 
-WHAT WE ARE BUILDING:
-1. Part A proves why static type hints (`Literal[...]`) do NOT enforce rules at runtime,
-   demonstrates Python's `bool`-as-`int` trap (`isinstance(True, int) == True`), and
-   shows how explicit runtime validators catch invalid enum values cleanly.
-2. Part B runs a bounded LLM self-correction loop that catches `JSONDecodeError` /
-   `ValueError` and feeds the exact validation error back into the next turn.
+THE BIG PICTURE:
+This lesson is Step 3 of 3 toward building the Typed Agent SDK in
+`project_typed_agent_sdk`. After `@dataclass` state models (Step 1) and
+swappable `Protocol` providers (Step 2), you now add a runtime validation gate
+that catches bad LLM JSON before any tool executes.
 
-WHY IT MATTERS:
-LLMs occasionally emit malformed JSON, out-of-range numbers (`confidence: 1.8`), or
-unsupported enum strings (`action: "delete_all"`). Runtime validation gates catch
-those mistakes before any tool executes and let the model repair its own output.
-
-HOW IT WORKS:
-- `json.loads()` parses raw text into Python dicts/lists/primitives.
-- `isinstance(confidence, bool)` runs BEFORE `isinstance(confidence, (int, float))`
-  so `True` is never silently converted into `1.0`.
-- `enumerate(..., start=1)` numbers retry attempts from 1, and `{feedback!r}` prints
-  the exact string (including quotes around `''`) for clear debugging.
+THE PROBLEM WE ARE SOLVING:
+Static type hints (`Literal[...]`) are NOT checked by Python at runtime, and
+LLMs occasionally emit malformed JSON, out-of-range numbers (`confidence: 1.8`),
+or `bool` values (`True`) that pass `isinstance(..., int)`. Runtime validators
+block bad payloads and feed the exact error back so the LLM can self-correct.
 
 Run this file:
     python module_04_oop_typing_and_contracts/lessons/lesson_12_typing_and_schema_validation/example_12.py
 """
 
-import json
 from dataclasses import dataclass
+import json
+import sys
 from typing import Literal
 
 
@@ -33,7 +27,7 @@ class TicketDecision:
     """Validated triage decision produced by an LLM."""
 
     # `Literal[...]` tells static type checkers (mypy/pyright) that `action` may
-    # only be one of these two exact strings — Python does NOT check this at runtime!
+    # only be one of these two strings — Python does NOT enforce this at runtime!
     action: Literal["auto_resolve", "escalate"]
     confidence: float
     summary: str
@@ -41,8 +35,7 @@ class TicketDecision:
 
 def validate_decision(raw_json: str) -> TicketDecision:
     """Parse JSON and enforce strict field, enum, and range rules at runtime."""
-    # `json.loads` converts a JSON string into Python dicts/lists/primitives
-    # (or raises `json.JSONDecodeError` if the JSON syntax itself is broken).
+    # `json.loads` converts JSON text into Python objects (or raises JSONDecodeError).
     data = json.loads(raw_json)
     if not isinstance(data, dict):
         raise ValueError("Output must be a JSON object")
@@ -68,9 +61,31 @@ def validate_decision(raw_json: str) -> TicketDecision:
     return TicketDecision(action=action, confidence=float(confidence), summary=summary.strip())
 
 
+def interactive_sandbox() -> None:
+    """Let the learner test raw JSON strings against `validate_decision`."""
+    print("\n--- Interactive Sandbox (Lesson 12) ---")
+    print("Test raw JSON against validate_decision() (Enter=default, q=quit).")
+    default_json = '{"action": "escalate", "confidence": 0.85, "summary": "DB timeout"}'
+    while True:
+        try:
+            raw = input(f"JSON [{default_json}]: ").strip()
+            if raw.lower() == "q":
+                break
+            raw = raw or default_json
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+
+        try:
+            decision = validate_decision(raw)
+            print("  [VALID]", decision)
+        except (json.JSONDecodeError, ValueError) as err:
+            print(f"  [REJECTED] {err}")
+
+
 def main() -> None:
     # ------------------------------------------------------------------
-    # PART A: Simple Runtime Validation Basics
+    # PART A: Runtime Validation Basics & the `bool`-as-`int` Trap
     # ------------------------------------------------------------------
     print("=== PART A: SIMPLE VALIDATION BASICS ===")
     print("Is True an int in Python?", isinstance(True, int))
@@ -80,19 +95,18 @@ def main() -> None:
         print("Caught bad enum cleanly:", err, "\n")
 
     # ------------------------------------------------------------------
-    # PART B: Self-Correction Loop on Invalid LLM Output
+    # PART B: Bounded Self-Correction Loop on Invalid LLM Output
     # ------------------------------------------------------------------
     print("=== PART B: SCHEMA SELF-CORRECTION LOOP ===")
-    # Attempt 1 has confidence=1.8 (out of range!); Attempt 2 fixes it after feedback
+    # Attempt 1 has confidence=1.8 (out of range!); Attempt 2 fixes it after feedback.
     simulated_llm_outputs = [
         '{"action": "escalate", "confidence": 1.8, "summary": "Enterprise API down"}',
         '{"action": "escalate", "confidence": 0.91, "summary": "Enterprise API down"}',
     ]
 
     feedback = ""
-    # `enumerate(..., start=1)` yields 1-based attempt numbers alongside each output.
+    # `enumerate(..., start=1)` numbers retry attempts from 1; `{feedback!r}` shows quotes.
     for attempt, raw_output in enumerate(simulated_llm_outputs, start=1):
-        # `{feedback!r}` formats `feedback` with `repr()` so quotes show clearly.
         print(f"[Attempt {attempt}] Raw LLM output (feedback={feedback!r}): {raw_output}")
         try:
             decision = validate_decision(raw_output)
@@ -101,6 +115,9 @@ def main() -> None:
         except (json.JSONDecodeError, ValueError) as err:
             feedback = f"Validation error: {err}"
             print(f"  -> Rejected! Sending feedback to LLM: {feedback}")
+
+    if (sys.stdin.isatty() and "--no-interactive" not in sys.argv) or "--interactive" in sys.argv:
+        interactive_sandbox()
 
 
 if __name__ == "__main__":

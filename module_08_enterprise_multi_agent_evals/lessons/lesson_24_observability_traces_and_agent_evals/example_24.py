@@ -1,16 +1,15 @@
 """Lesson 24 Example: Context Managers & Metrics -> Trace Spans & Agent Evals.
 
-WHAT WE ARE BUILDING
---------------------
-1. `timed_block`: A custom `with` context manager using `@contextmanager`, `Iterator[None]`,
-   `time.perf_counter()`, and `try / finally`.
-2. `TraceCollector` + `Span`: An OpenTelemetry-style per-request tracer that records
-   latency (`duration_ms`), token usage, USD cost, and `status="error"` on exceptions.
-3. `run_eval_case`: An automated trajectory evaluator using `iter()` subsequence
-   matching and a `max_steps` ceiling to produce a CI pass-rate scorecard.
+THE BIG PICTURE
+---------------
+This is Step 3 of 3 in building the Enterprise Incident & FinOps Platform
+(`project_enterprise_incident_finops_platform`):
+- Step 1 (Lesson 22): Multi-agent supervisor routing & bounded handoffs.
+- Step 2 (Lesson 23): Enterprise guardrails (PII redaction, injection, RBAC, budgets).
+- Step 3 (Lesson 24): Span-level trace observability & CI trajectory evals (this file).
 
-WHY IT MATTERS
---------------
+THE PROBLEM WE ARE SOLVING
+--------------------------
 Without span-level traces, you cannot tell whether latency came from an LLM router or
 an MCP tool, and failed steps vanish if `finally:` is missing. Without trajectory +
 CI scorecard evals, prompt or model updates can silently break production workflows.
@@ -27,6 +26,7 @@ Run this file:
     python module_08_enterprise_multi_agent_evals/lessons/lesson_24_observability_traces_and_agent_evals/example_24.py
 """
 
+import sys
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -104,13 +104,29 @@ def run_eval_case(name: str, expected_tools: list[str], actual_tools: list[str],
     return {"case": name, "passed": in_order and within_budget, "steps": len(actual_tools)}
 
 
+def interactive_sandbox() -> None:
+    """Let the learner test custom tool trajectories against `run_eval_case`."""
+    print("\n--- INTERACTIVE SANDBOX (Enter for default, 'q' to quit) ---")
+    print("Required trajectory: ['read_logs', 'verify'] | max_steps=4")
+    while True:
+        try:
+            raw = input("Comma-separated actual tools: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nExiting sandbox.")
+            break
+        if raw.lower() == "q":
+            break
+        tools = [t.strip() for t in raw.split(",") if t.strip()] if raw else ["read_logs", "read_metrics", "verify"]
+        print("  Eval result:", run_eval_case("custom_case", ["read_logs", "verify"], tools, max_steps=4))
+
+
 def main() -> None:
     # ------------------------------------------------------------------
-    # PART A: Simple @contextmanager Timing Basics
+    # PART A: @contextmanager Timing on a FinOps Invoice Lookup
     # ------------------------------------------------------------------
-    print("=== PART A: SIMPLE CONTEXT MANAGER TIMER ===")
-    with timed_block("sample_compute"):
-        _ = sum(range(5000))  # `_` signals we discard the sum and only care about timing
+    print("=== PART A: CONTEXT MANAGER TIMING FOR FINOPS LOOKUP ===")
+    with timed_block("finops_invoice_lookup"):
+        _ = [inv for inv in ("INV-9920", "INV-9921", "INV-9922") if inv == "INV-9921"]
     print()
 
     # ------------------------------------------------------------------
@@ -124,7 +140,6 @@ def main() -> None:
         time.sleep(0.008)
     with tracer.span("verifier", tokens=180, cost_usd=0.0002):
         time.sleep(0.004)
-
     print("Trace summary:", tracer.summary())
 
     eval_results = [
@@ -138,6 +153,9 @@ def main() -> None:
     print("Eval cases:", eval_results)
     # `:.2%` formats a ratio (e.g. 0.6667) as a percentage (`66.67%`)
     print(f"Scorecard -> {passed}/{len(eval_results)} passed (pass_rate={pass_rate:.2%})")
+
+    if (sys.stdin.isatty() and "--no-interactive" not in sys.argv) or "--interactive" in sys.argv:
+        interactive_sandbox()
 
 
 if __name__ == "__main__":

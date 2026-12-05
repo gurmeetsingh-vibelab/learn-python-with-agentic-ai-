@@ -1,40 +1,32 @@
 """Lesson 19 Example: Cyclic State Graphs (Mini LangGraph Architecture).
 
-WHAT WE ARE BUILDING:
-  A self-contained cyclic state-machine engine (`MiniStateGraph`) and two
-  progressive demonstrations:
-  - Part A: How a Python dictionary maps string step names to functions (dispatch table)
-    and updates state immutably with dictionary unpacking (`{**s, ...}`).
-  - Part B: A full `MiniStateGraph` runner supporting fixed edges, conditional
-    routers (including backward cycles), an `END` sentinel, and a strict
-    `max_steps` recursion guard.
+THE BIG PICTURE:
+  This is Step 1 of 3 for Module 07's **MCP & HITL Ops Agent** (`project_mcp_hitl_ops_agent`).
+  Step 1 (here) builds the cyclic state-graph engine; Step 2 adds decoupled MCP
+  tools over JSON-RPC; Step 3 adds SQLite-backed Human-in-the-Loop (HITL) pause/resume.
 
-WHY IT MATTERS:
-  Real agents (coding, RAG, ops) rarely succeed in one linear pass—they need
-  to verify output, detect failures, and loop back to retry with bounded safety.
+THE PROBLEM WE ARE SOLVING:
+  Real ops agents rarely fix an incident in one linear pass—they must execute a
+  remediation step, verify whether the service recovered, and loop back to retry
+  without risking an infinite loop.
 
 HOW IT WORKS:
-  1. Nodes are registered in `self._nodes` (`dict[str, NodeFn]`).
-  2. Transitions live in `self._edges` (fixed) or `self._routers` (conditional).
-  3. `run()` loops `while current != END`, enforcing `steps >= max_steps` BEFORE
-     each node call and updating `state` immutably on every step.
+  - Part A: Dispatching ops-incident steps via a Python dict and updating state
+    immutably with dictionary unpacking (`{**s, ...}`).
+  - Part B: `MiniStateGraph` with fixed edges, conditional routers (backward cycles),
+    an `END` sentinel, and a `max_steps` recursion guard.
 
-Run this file:
+Run:
     python module_07_graphs_mcp_and_hitl/lessons/lesson_19_cyclic_state_graphs_and_routers/example_19.py
 """
 
-# `Callable` lets us write type hints for variables/parameters that hold functions.
-from typing import Callable
+import sys
+from typing import Callable  # `Callable` types variables/params that hold functions.
 
-# Type aliases keep complex function signatures readable across the file:
-# - A NodeFn takes a state dict (`dict[str, object]`) and returns a new state dict.
-# - A RouterFn inspects a state dict and returns the next node's string name (or END).
+# Type aliases keep signatures readable: NodeFn transforms state; RouterFn picks next node.
 NodeFn = Callable[[dict[str, object]], dict[str, object]]
 RouterFn = Callable[[dict[str, object]], str]
-
-# Sentinel constant marking the terminal stop state of any graph run.
-# Using a named constant prevents typos like `"end"` vs `"END"`.
-END = "END"
+END = "END"  # Sentinel constant marking terminal stop state (prevents `"end"` typos).
 
 
 class MiniStateGraph:
@@ -42,9 +34,6 @@ class MiniStateGraph:
 
     def __init__(self) -> None:
         # Internal dispatch tables (leading `_` signals private implementation state):
-        # 1. `_nodes`: maps node name -> node function `fn(state) -> new_state`
-        # 2. `_edges`: maps source node -> fixed destination node name
-        # 3. `_routers`: maps source node -> conditional router `fn(state) -> next_name`
         self._nodes: dict[str, NodeFn] = {}
         self._edges: dict[str, str] = {}
         self._routers: dict[str, RouterFn] = {}
@@ -67,33 +56,21 @@ class MiniStateGraph:
         initial_state: dict[str, object],
         max_steps: int = 10,
     ) -> dict[str, object]:
-        """Execute the graph starting at `entry_point` until `END` or `max_steps`.
-
-        Args:
-            entry_point: Name of the first node to execute.
-            initial_state: Starting payload dictionary (copied so caller is untouched).
-            max_steps: Maximum node executions allowed before raising `RuntimeError`.
-        """
-        # Shallow-copy `initial_state` so running the graph never mutates caller's dict.
-        state = dict(initial_state)
+        """Execute the graph from `entry_point` until `END` or `max_steps`."""
+        state = dict(initial_state)  # Shallow copy so caller's dict is never mutated.
         current = entry_point
         steps = 0
 
-        # Continue looping until a router or missing edge directs flow to `END`.
         while current != END:
-            # Guard BEFORE running the next node so `max_steps=N` executes at most N nodes.
+            # Guard BEFORE running the next node so `max_steps=N` runs at most N nodes.
             if steps >= max_steps:
                 raise RuntimeError(f"Recursion limit ({max_steps}) reached at node '{current}'")
-            # Fail fast with KeyError if an edge/router points to an unregistered node.
             if current not in self._nodes:
                 raise KeyError(f"Unknown graph node '{current}'")
 
             steps += 1
-            # Look up the callable for `current`, invoke it with `state`, and rebind `state`.
-            state = self._nodes[current](state)
-
-            # Decide the next node: conditional router takes priority over fixed edge.
-            # If neither exists, `.get(current, END)` safely terminates at `END`.
+            state = self._nodes[current](state)  # Dispatch via dict lookup + call.
+            # Conditional router takes priority over fixed edge; missing edge -> END.
             if current in self._routers:
                 current = self._routers[current](state)
             else:
@@ -102,42 +79,17 @@ class MiniStateGraph:
         return state
 
 
-def main() -> None:
-    # ------------------------------------------------------------------
-    # PART A: Simple State-Machine Node Map Basics
-    # ------------------------------------------------------------------
-    print("=== PART A: SIMPLE STATE TRANSITION BASICS ===")
-    # `{**s, "status": "paid"}` unpacks all key-value pairs from `s` into a brand-new
-    # dict and overwrites `"status"`. The original dict `s` is left unmodified.
-    simple_nodes = {
-        "draft": lambda s: {**s, "status": "paid"},
-        "paid": lambda s: {**s, "status": "shipped"},
-    }
-    order = {"id": "ORD-1", "status": "new"}
-    # Iterate over a fixed 2-item tuple of step names in sequence.
-    for step_name in ("draft", "paid"):
-        order = simple_nodes[step_name](order)
-        print(f"After '{step_name}': {order}")
-    print()
-
-    # ------------------------------------------------------------------
-    # PART B: Cyclic Agent StateGraph (plan -> execute -> verify -> loop!)
-    # ------------------------------------------------------------------
-    print("=== PART B: CYCLIC AGENT STATE GRAPH ===")
+def build_ops_recovery_graph(recover_on_attempt: int = 2) -> MiniStateGraph:
+    """Build a cyclic plan -> execute -> verify ops-recovery graph."""
 
     def plan_node(state: dict[str, object]) -> dict[str, object]:
-        # `state.get("trace", [])` returns `[]` if `"trace"` isn't in `state` yet.
-        # `list(...) + ["plan"]` builds a fresh list instead of mutating in place.
-        # `# type: ignore[arg-type]` silences mypy because `dict[str, object]` values
-        # are typed broadly as `object` rather than `list[str]`.
+        # `state.get("trace", [])` defaults to `[]`; `list(...) + [...]` avoids in-place mutation.
         trace = list(state.get("trace", [])) + ["plan"]  # type: ignore[arg-type]
         return {**state, "attempts": 0, "healthy": False, "trace": trace}
 
     def execute_node(state: dict[str, object]) -> dict[str, object]:
-        # Convert `state["attempts"]` via `int(...)` so arithmetic is explicit and safe.
         attempts = int(state["attempts"]) + 1  # type: ignore[arg-type]
-        # Attempt 1 only restarts worker; Attempt 2 also flushes stale cache -> healthy!
-        healthy = attempts >= 2
+        healthy = attempts >= recover_on_attempt
         trace = list(state["trace"]) + [f"execute#{attempts}"]  # type: ignore[arg-type]
         return {**state, "attempts": attempts, "healthy": healthy, "trace": trace}
 
@@ -146,27 +98,75 @@ def main() -> None:
         return {**state, "trace": trace}
 
     def route_after_verify(state: dict[str, object]) -> str:
-        # Conditional router: inspect `state` and either stop (END) or cycle backward.
-        if state["healthy"]:
-            return END
-        return "execute"  # Cycle back to execute for another remediation attempt!
+        # Cycle backward to `execute` until `healthy` becomes True.
+        return END if state["healthy"] else "execute"
 
     graph = MiniStateGraph()
     graph.add_node("plan", plan_node)
     graph.add_node("execute", execute_node)
     graph.add_node("verify", verify_node)
-    # Fixed edges: plan -> execute -> verify
     graph.add_edge("plan", "execute")
     graph.add_edge("execute", "verify")
-    # Conditional edge: verify -> END (if healthy) OR verify -> execute (cycle!)
     graph.add_conditional_edges("verify", route_after_verify)
+    return graph
 
+
+def interactive_sandbox(graph_builder=build_ops_recovery_graph) -> None:
+    """Let the learner test recovery attempts vs max_steps interactively."""
+    print("\n--- INTERACTIVE GRAPH SANDBOX (Enter for defaults, 'q' to quit) ---")
+    while True:
+        try:
+            svc = input("Service name [checkout-api]: ").strip()
+            if svc.lower() == "q":
+                break
+            svc = svc or "checkout-api"
+            raw_rec = input("Recover on attempt # [2]: ").strip()
+            if raw_rec.lower() == "q":
+                break
+            raw_max = input("Max steps guard [8]: ").strip()
+            if raw_max.lower() == "q":
+                break
+            rec = int(raw_rec or "2")
+            max_steps = int(raw_max or "8")
+        except (EOFError, KeyboardInterrupt):
+            print("\nExiting sandbox.")
+            break
+        except ValueError:
+            print("Please enter valid integers for attempt/max_steps.")
+            continue
+
+        try:
+            out = graph_builder(rec).run("plan", {"goal": f"Recover {svc}"}, max_steps=max_steps)
+            print("Trace:", " -> ".join(out["trace"]))  # type: ignore[arg-type]
+            print(f"Result: healthy={out['healthy']}, attempts={out['attempts']}")
+        except RuntimeError as err:
+            print("Guard triggered:", err)
+
+
+def main() -> None:
+    # PART A: Ops-Incident Dispatch Table & Immutable State Unpacking
+    print("=== PART A: OPS STATE TRANSITION BASICS ===")
+    # `{**s, ...}` copies all key-value pairs into a new dict and overrides specific keys.
+    ops_steps = {
+        "triage": lambda s: {**s, "status": "triaged", "severity": "high"},
+        "remediate": lambda s: {**s, "status": "mitigated"},
+    }
+    incident = {"service": "checkout-api", "status": "alerting"}
+    for step_name in ("triage", "remediate"):
+        incident = ops_steps[step_name](incident)
+        print(f"After '{step_name}': {incident}")
+    print()
+
+    # PART B: Cyclic Agent StateGraph (plan -> execute -> verify -> loop!)
+    print("=== PART B: CYCLIC OPS AGENT STATE GRAPH ===")
+    graph = build_ops_recovery_graph(recover_on_attempt=2)
     final_state = graph.run("plan", {"goal": "Recover checkout-api"}, max_steps=8)
     print("Graph execution trace:", " -> ".join(final_state["trace"]))  # type: ignore[arg-type]
     print("Final state:", final_state)
 
+    if (sys.stdin.isatty() and "--no-interactive" not in sys.argv) or "--interactive" in sys.argv:
+        interactive_sandbox()
 
-# Standard Python entry-point guard: run `main()` only when executed directly,
-# not when imported as a module by another script or test suite.
+
 if __name__ == "__main__":
     main()

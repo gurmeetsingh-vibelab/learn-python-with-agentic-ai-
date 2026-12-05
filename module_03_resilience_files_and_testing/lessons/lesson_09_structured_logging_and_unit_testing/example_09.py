@@ -1,23 +1,16 @@
 """Lesson 09 Example: Structured Logging & Deterministic Agent Testing.
 
-WHAT WE ARE BUILDING:
-A two-part demonstration of production observability and deterministic testing:
-  - Part A: Configuring Python's `logging` module (`basicConfig`, severity levels,
-            format specifiers, and named loggers).
-  - Part B: Emitting JSON-formatted audit events (`json.dumps`), capturing exception
-            class names (`type(exc).__name__`), and testing with injected fake tools.
+THE BIG PICTURE:
+This is Step 3 of 3 in building the Resilient Log Agent (`project_resilient_log_agent`):
+  - Step 1 (Lesson 07): Sandboxed `pathlib` reads & append-only `.jsonl` audit writes.
+  - Step 2 (Lesson 08): Exception handling & bounded retries for flaky log tools.
+  - Step 3 (Lesson 09): Structured JSON logging & deterministic `unittest` doubles.
 
-WHY IT MATTERS:
+THE PROBLEM WE ARE SOLVING:
 Plain `print()` statements lack timestamps, severity filtering, and machine-readable
-structure. Structured JSON logs let monitoring systems track tool errors, while
-dependency-injected fake tools let unit tests verify error recovery offline in milliseconds.
-
-HOW IT WORKS:
-1. `logging.basicConfig(level=logging.INFO, format=...)` sets the global log threshold
-   and message template (writing to `stderr` by default).
-2. `log_agent_event()` packs step metadata into a dict and serializes it with `json.dumps()`.
-3. `run_agent_step()` wraps `tool_fn()` in `try / except Exception as exc`, using
-   `type(exc).__name__` so the exact error class is preserved in both logs and observations.
+structure. Part A configures Python's `logging` module for log-agent lifecycle events,
+and Part B emits JSON-formatted audit events (`json.dumps`) while testing error recovery
+offline in milliseconds using dependency-injected fake log tools.
 
 Run this file:
     python module_03_resilience_files_and_testing/lessons/lesson_09_structured_logging_and_unit_testing/example_09.py
@@ -25,6 +18,7 @@ Run this file:
 
 import json
 import logging
+import sys
 from typing import Callable
 
 
@@ -34,7 +28,7 @@ from typing import Callable
 # - Note: `logging` writes to `stderr`, while `print()` writes to `stdout`, so terminal
 #   buffering may group `logging` lines and `print()` lines slightly separately.
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
-logger = logging.getLogger("agent_audit")
+logger = logging.getLogger("log_agent_audit")
 
 
 def log_agent_event(step: int, tool: str, status: str, detail: str) -> str:
@@ -63,13 +57,48 @@ def run_agent_step(step: int, tool_name: str, tool_fn: Callable[[], str]) -> str
         return f"OBSERVATION_ERROR: {err_msg}"
 
 
+def interactive_sandbox() -> None:
+    """Let the learner run simulated agent steps with custom tool outcomes."""
+    print("\n=== INTERACTIVE SANDBOX: STRUCTURED AUDIT STEP RUNNER ===")
+    print("Modes: [1] Healthy log scan   [2] Failing DB/log query")
+    print("Press Enter for default ('1'), or type 'q' to quit.\n")
+    step = 3
+
+    while True:
+        try:
+            choice = input("Choose mode [1/2, default=1]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print("\nExiting interactive sandbox.")
+            break
+
+        if choice in {"q", "quit", "exit"}:
+            print("Goodbye!")
+            break
+        selected = choice or "1"
+
+        if selected == "1":
+            obs = run_agent_step(step, "scan_logs", lambda: "0 critical errors found")
+            print(" -> Observation:", obs)
+        elif selected == "2":
+            obs = run_agent_step(
+                step,
+                "fetch_remote_log",
+                lambda: (_ for _ in ()).throw(ConnectionError("Log store socket closed")),
+            )
+            print(" -> Observation:", obs)
+        else:
+            print(" Unknown choice. Enter 1, 2, or q.")
+            continue
+        step += 1
+
+
 def main() -> None:
     # ------------------------------------------------------------------
-    # PART A: Simple Python Logging Basics
+    # PART A: Python Logging Basics for the Log Agent
     # ------------------------------------------------------------------
-    print("=== PART A: SIMPLE LOGGING BASICS ===")
-    logger.info("Agent runtime initialized.")
-    logger.warning("Low remaining token budget (15%).")
+    print("=== PART A: LOG-AGENT LOGGING BASICS ===")
+    logger.info("Resilient Log Agent initialized (sandbox ready).")
+    logger.warning("Log rotation threshold reached (85% disk usage).")
     print()
 
     # ------------------------------------------------------------------
@@ -78,19 +107,22 @@ def main() -> None:
     print("=== PART B: STRUCTURED LOGGING + FAKE TOOL TEST ===")
 
     # Test doubles (fakes): deterministic replacements for real DB / network APIs.
-    def fake_healthy_tool() -> str:
-        return "200 OK"
+    def fake_healthy_log_reader() -> str:
+        return "200 OK (120 lines scanned)"
 
-    def fake_failing_tool() -> str:
+    def fake_failing_log_reader() -> str:
         raise ConnectionError("DB socket closed")
 
-    obs1 = run_agent_step(1, "check_health", fake_healthy_tool)
-    obs2 = run_agent_step(2, "query_db", fake_failing_tool)
+    obs1 = run_agent_step(1, "read_app_log", fake_healthy_log_reader)
+    obs2 = run_agent_step(2, "query_log_db", fake_failing_log_reader)
 
     # Simple inline assertions (the same idea as `unittest.TestCase`).
-    assert obs1 == "200 OK"
+    assert obs1 == "200 OK (120 lines scanned)"
     assert obs2 == "OBSERVATION_ERROR: ConnectionError: DB socket closed"
     print("Inline deterministic test checks passed!")
+
+    if (sys.stdin.isatty() and "--no-interactive" not in sys.argv) or "--interactive" in sys.argv:
+        interactive_sandbox()
 
 
 if __name__ == "__main__":

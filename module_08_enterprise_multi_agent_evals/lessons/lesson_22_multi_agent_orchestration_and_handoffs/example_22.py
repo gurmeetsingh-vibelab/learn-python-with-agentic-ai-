@@ -1,33 +1,32 @@
 """Lesson 22 Example: Composition & Handoffs -> Supervisor Multi-Agent Orchestration.
 
-WHAT WE ARE BUILDING
---------------------
-A bounded multi-agent supervisor (`SupervisorOrchestrator`) that routes incoming requests
-to narrow specialist agents (`DiagnosticsAgent`, `FinOpsAgent`), collects structured
-`HandoffPacket` evidence, gates completion through an independent `VerifierAgent`, and
-stops runaway handoff cycles with a strict `max_handoffs` ceiling.
+THE BIG PICTURE
+---------------
+This is Step 1 of 3 in building the Enterprise Incident & FinOps Platform
+(`project_enterprise_incident_finops_platform`):
+- Step 1 (Lesson 22): Multi-agent supervisor routing & bounded handoffs (this file).
+- Step 2 (Lesson 23): Enterprise guardrails (PII redaction, injection, RBAC, budgets).
+- Step 3 (Lesson 24): Span-level trace observability & automated CI trajectory evals.
 
-WHY IT MATTERS
---------------
+THE PROBLEM WE ARE SOLVING
+--------------------------
 Single-agent prompts with dozens of mixed SRE and billing tools suffer from tool
 confusion, instruction dilution, and self-grading bias. Splitting responsibilities
-across specialists with a typed `HandoffPacket` contract keeps each agent focused while
-preventing infinite `A -> B -> A` loops.
+across narrow specialists with a typed `HandoffPacket` contract keeps each agent
+focused while stopping runaway `A -> B -> A` loops with a strict `max_handoffs` cap.
 
 HOW IT WORKS
 ------------
-1. `HandoffPacket` defines the structured payload passed between agents (`worker`,
-   `summary`, `evidence`, `next_worker`).
-2. `SpecialistAgent(Protocol)` defines a structural typing contract (`name` + `handle`)
-   so any matching class plugs in without inheritance.
+1. `HandoffPacket` defines the structured payload passed between agents.
+2. `SpecialistAgent(Protocol)` defines a structural typing contract (`name` + `handle`).
 3. `SupervisorOrchestrator` indexes specialists in `self._workers` via a dict
-   comprehension, picks the starting worker, and loops `while current is not None:`
-   while checking `handoffs >= max_handoffs` *before* each step.
+   comprehension and loops `while current is not None:` checking `max_handoffs` first.
 
 Run this file:
     python module_08_enterprise_multi_agent_evals/lessons/lesson_22_multi_agent_orchestration_and_handoffs/example_22.py
 """
 
+import sys
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -39,8 +38,7 @@ class HandoffPacket:
     worker: str
     summary: str
     # `field(default_factory=list)` calls `list()` fresh for EACH new packet instance.
-    # Writing `evidence: list[str] = []` is forbidden in dataclasses because every
-    # instance would share the exact same mutable list object.
+    # Writing `evidence: list[str] = []` is forbidden in dataclasses (shared mutable default).
     evidence: list[str] = field(default_factory=list)
     # Union type `str | None`: either a target worker name (e.g. "verifier") or `None` to stop.
     next_worker: str | None = None
@@ -51,7 +49,6 @@ class SpecialistAgent(Protocol):
 
     Any class defining `name: str` and a matching `handle(...)` method automatically
     satisfies `SpecialistAgent`—no explicit base-class inheritance is required.
-    The `...` (`Ellipsis`) body marks this as a type-only interface signature.
     """
 
     name: str
@@ -62,8 +59,7 @@ class SpecialistAgent(Protocol):
 class DiagnosticsAgent:
     """Specialist responsible for inspecting service outages and error spikes."""
 
-    # Class attribute read by SupervisorOrchestrator's dict comprehension (`s.name`).
-    name = "diagnostics"
+    name = "diagnostics"  # Class attribute read by `self._workers = {s.name: s ...}`
 
     def handle(self, goal: str, shared_evidence: list[str]) -> HandoffPacket:
         finding = "checkout-api: 503 error rate 14% after v3.2 deploy"
@@ -86,7 +82,7 @@ class FinOpsAgent:
             worker=self.name,
             summary="Confirmed duplicate billing charge.",
             evidence=[finding],
-            next_worker="verifier",  # Hand off to independent verifier next
+            next_worker="verifier",
         )
 
 
@@ -98,11 +94,7 @@ class VerifierAgent:
     def handle(self, goal: str, shared_evidence: list[str]) -> HandoffPacket:
         # Empty list `[]` is falsy in Python, so `if not shared_evidence:` catches zero evidence.
         if not shared_evidence:
-            return HandoffPacket(
-                worker=self.name,
-                summary="REJECTED: No evidence gathered.",
-                next_worker=None,
-            )
+            return HandoffPacket(worker=self.name, summary="REJECTED: No evidence gathered.", next_worker=None)
         return HandoffPacket(
             worker=self.name,
             summary=f"VERIFIED {len(shared_evidence)} evidence item(s) for final report.",
@@ -141,30 +133,48 @@ class SupervisorOrchestrator:
             worker = self._workers[current]
             packet = worker.handle(goal, evidence)
             trace.append(f"{packet.worker}: {packet.summary}")
-            # `.extend(...)` unpacks items from `packet.evidence` into `evidence` (unlike `.append`, which nests a list).
+            # `.extend(...)` unpacks items from `packet.evidence` into `evidence` (unlike `.append`).
             evidence.extend(packet.evidence)
             current = packet.next_worker
 
         return {"completed": True, "trace": trace, "evidence": evidence}
 
 
+def interactive_sandbox(supervisor: SupervisorOrchestrator) -> None:
+    """Let the learner test custom incident/FinOps requests through the supervisor."""
+    print("\n--- INTERACTIVE SANDBOX (Enter for default, 'q' to quit) ---")
+    while True:
+        try:
+            raw = input("Enter incident or billing request: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nExiting sandbox.")
+            break
+        if raw.lower() == "q":
+            break
+        request = raw or "Investigate checkout-api 503 outage"
+        report = supervisor.run(request)
+        print(f"  Completed: {report['completed']} | Trace: {report['trace']}")
+
+
 def main() -> None:
     # ------------------------------------------------------------------
-    # PART A: Simple Object Composition Basics
+    # PART A: Dict Dispatch & Callable Composition on Incident Tickets
     # ------------------------------------------------------------------
-    print("=== PART A: SIMPLE WORKER COMPOSITION BASICS ===")
-    # Store small single-purpose `lambda` callables in a dict and compose `exclaim(upper(text))`
-    sample_workers = {"upper": lambda s: s.upper(), "exclaim": lambda s: s + "!"}
-    val = sample_workers["exclaim"](sample_workers["upper"]("multi agent"))
-    print("Composed worker output:", val, "\n")
+    print("=== PART A: DICT DISPATCH & CALLABLE COMPOSITION ===")
+    # Store small single-purpose `lambda` callables in a dict and compose `route(normalize(ticket))`
+    triage_steps = {
+        "normalize": lambda s: s.strip().lower(),
+        "route": lambda s: ("finops" if "invoice" in s else "diagnostics") + f" <- '{s}'",
+    }
+    routed = triage_steps["route"](triage_steps["normalize"]("  Duplicate Charge on INVOICE #INV-9921  "))
+    print("Composed triage route:", routed, "\n")
 
     # ------------------------------------------------------------------
     # PART B: Supervisor Coordinating Specialists + Verifier
     # ------------------------------------------------------------------
     print("=== PART B: SUPERVISOR MULTI-AGENT ORCHESTRATION ===")
-    # Composition in action: SupervisorOrchestrator owns specialist objects rather than inheriting from them
+    # Composition in action: SupervisorOrchestrator owns specialist objects rather than inheriting
     supervisor = SupervisorOrchestrator([DiagnosticsAgent(), FinOpsAgent(), VerifierAgent()])
-
     for request in [
         "Investigate checkout-api 503 outage",
         "Customer reports duplicate charge on invoice #INV-9921",
@@ -172,6 +182,9 @@ def main() -> None:
         report = supervisor.run(request)
         print(f"Request: {request}")
         print(f"  Completed: {report['completed']} | Trace: {report['trace']}")
+
+    if (sys.stdin.isatty() and "--no-interactive" not in sys.argv) or "--interactive" in sys.argv:
+        interactive_sandbox(supervisor)
 
 
 if __name__ == "__main__":

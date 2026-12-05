@@ -1,40 +1,39 @@
 """Lesson 15 Exercise: Parse SSE Chunks & Stream Tokens Asynchronously.
 
-WHAT WE ARE BUILDING:
-1. `parse_sse_data(line)`: A Server-Sent Events parser returning a decoded `dict` for
-   valid `data: {...}` lines and `None` for blank lines, `: keep-alive`, or `data: [DONE]`.
-2. `stream_tokens(text)`: An async generator (`async def` + `yield`) that yields each
-   whitespace-separated word from `text` with a small non-blocking delay.
+THE BIG PICTURE:
+- Module 05 builds the Concurrent Research Agent (`project_concurrent_research_agent`),
+  which queries multiple external sources in parallel, respects API rate limits, and
+  streams live progress events to the user.
+- This exercise is Step 3 of 3: parsing Server-Sent Events (SSE) payloads and streaming
+  tokens asynchronously with `async def ... yield`.
 
-WHY IT MATTERS:
+THE PROBLEM WE ARE SOLVING:
 - Real LLM streaming APIs (OpenAI, Gemini, Anthropic, FastAPI SSE) send raw text lines
-  over HTTP where heartbeats, blank lines, and `[DONE]` markers must be filtered safely.
+  over HTTP where heartbeats, blank lines, and `[DONE]` markers must be filtered safely
+  before yielding live tokens to the user.
 
 HOW IT WORKS:
 - `parse_sse_data` uses `.strip()`, `.startswith("data:")`, `[len("data:"):].strip()`,
   and `json.loads(payload)`.
 - `stream_tokens` uses `if False: yield ""` ONLY as an unreachable compile-time stub so
   Python recognizes it as an async generator before you replace it with `yield word`.
-- `run_checks()` verifies `stream_tokens` via the async comprehension
-  `[tok async for tok in stream_tokens("Agent streaming works")]`.
+- `run_checks()` verifies `stream_tokens` via `[tok async for tok in stream_tokens(...)]`.
 
 How to solve:
-1. Replace `raise NotImplementedError(...)` inside each function with your implementation
-   (`NotImplementedError` is Python's standard placeholder error for unfinished tasks).
+1. Replace `raise NotImplementedError(...)` inside each function with your implementation.
    In `stream_tokens`, also delete the `if False: yield ""` stub once you add your own `yield`.
-2. Run this file to verify your code against the built-in `assert` self-checks:
+2. Run this file to verify your code against the built-in self-checks:
        python module_05_async_concurrency_and_apis/lessons/lesson_15_async_generators_and_streaming_events/exercise_15.py
 """
 
 import asyncio
 import json
+import sys
 from typing import AsyncIterator
 
 
 def parse_sse_data(line: str) -> dict[str, object] | None:
     """Parse an SSE 'data: {...}' line into a dict, returning None for comments, blanks, or '[DONE]'.
-
-    Return type `dict[str, object] | None` allows JSON values of any type (e.g. `"hi"` or `0`).
 
     Worked Examples:
     - `parse_sse_data("")` -> `None` (blank line ignored)
@@ -65,9 +64,6 @@ async def stream_tokens(text: str) -> AsyncIterator[str]:
     1. Loop `for word in text.split():` (splits on spaces/newlines).
     2. Inside the loop, `await asyncio.sleep(0.005)` and then `yield word`.
     3. Remove the unreachable `if False: yield ""` stub and `raise NotImplementedError(...)`.
-       (Why was `if False: yield ""` here? Python treats an `async def` as an async
-       generator ONLY if `yield` appears in its body—so that stub keeps the
-       `-> AsyncIterator[str]` signature valid before you implement the loop!)
     """
     # TODO: Loop over `text.split()`, `await asyncio.sleep(0.005)`, and `yield word`
     if False:  # Keeps Python's async generator type hint happy before you implement it
@@ -75,20 +71,74 @@ async def stream_tokens(text: str) -> AsyncIterator[str]:
     raise NotImplementedError("Implement stream_tokens()")
 
 
-async def run_checks() -> None:
-    """Self-test checks: do not modify these assertions."""
-    # Check 1: Non-data lines and end-of-stream marker must return None
-    assert parse_sse_data("") is None
-    assert parse_sse_data(": keep-alive") is None
-    assert parse_sse_data("data: [DONE]") is None
-    # Check 2: Valid JSON payload after `data:` is decoded into a Python dict
-    assert parse_sse_data('data: {"token": "hi", "idx": 0}') == {"token": "hi", "idx": 0}
+async def run_checks() -> bool:
+    """Self-test checks: print [PASS]/[FAIL]/[TODO] and return True if all pass."""
+    try:
+        assert parse_sse_data("") is None, "Blank line should return None"
+        assert parse_sse_data(": keep-alive") is None, "Comment line should return None"
+        assert parse_sse_data("data: [DONE]") is None, "[DONE] sentinel should return None"
+        print("[PASS] Check 1: parse_sse_data ignored blank, comment, and [DONE] lines")
 
-    # Check 3: Async list comprehension `[tok async for tok in ...]` collects all yielded tokens
-    collected = [tok async for tok in stream_tokens("Agent streaming works")]
-    assert collected == ["Agent", "streaming", "works"]
-    print("All Lesson 15 checks passed!")
+        parsed = parse_sse_data('data: {"token": "hi", "idx": 0}')
+        assert parsed == {"token": "hi", "idx": 0}, f"Unexpected parsed SSE: {parsed!r}"
+        print("[PASS] Check 2: parse_sse_data decoded valid JSON payload")
+
+        collected = [tok async for tok in stream_tokens("Agent streaming works")]
+        assert collected == ["Agent", "streaming", "works"], f"Unexpected tokens: {collected!r}"
+        print("[PASS] Check 3: stream_tokens yielded ['Agent', 'streaming', 'works']")
+        return True
+    except NotImplementedError as exc:
+        print(f"[TODO] {exc}")
+        print("Hint: Complete the TODOs in parse_sse_data() and stream_tokens(), then re-run.")
+        return False
+    except AssertionError as exc:
+        print(f"[FAIL] {exc}")
+        return False
+
+
+async def live_demo() -> None:
+    """Short Live Scenario Demo using the learner's completed functions."""
+    print("\n--- LIVE SCENARIO DEMO: SSE Parsing & Live Token Stream ---")
+    raw_lines = [": keep-alive", 'data: {"token": "Research"}', 'data: {"token": "ready"}', "data: [DONE]"]
+    parsed = [item for line in raw_lines if (item := parse_sse_data(line)) is not None]
+    print("  Parsed SSE events:", parsed)
+    print("  Streaming tokens:", end=" ")
+    async for word in stream_tokens("Concurrent research brief complete"):
+        print(word, end=" ", flush=True)
+    print()
+
+
+async def interactive_playground() -> None:
+    """Interactive playground to test SSE lines or stream custom text."""
+    print("\n--- INTERACTIVE PLAYGROUND (Lesson 15) ---")
+    print("Enter text to stream word-by-word, or an SSE line starting with 'data:' ('q' to quit).")
+    while True:
+        try:
+            raw = input("Text or SSE line [Streaming works live]: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nExiting playground.")
+            break
+        if raw.lower() == "q":
+            print("Exiting playground.")
+            break
+        if raw.startswith("data:") or raw.startswith(":"):
+            try:
+                print("  Parsed SSE:", parse_sse_data(raw), "\n")
+            except json.JSONDecodeError as exc:
+                print(f"  Invalid JSON after 'data:': {exc}\n")
+            continue
+        text = raw or "Streaming works live"
+        tokens = [tok async for tok in stream_tokens(text)]
+        print("  Streamed tokens:", tokens, "\n")
+
+
+async def main() -> None:
+    if not await run_checks():
+        sys.exit(1)
+    await live_demo()
+    if (sys.stdin.isatty() and "--no-interactive" not in sys.argv) or "--interactive" in sys.argv:
+        await interactive_playground()
 
 
 if __name__ == "__main__":
-    asyncio.run(run_checks())
+    asyncio.run(main())

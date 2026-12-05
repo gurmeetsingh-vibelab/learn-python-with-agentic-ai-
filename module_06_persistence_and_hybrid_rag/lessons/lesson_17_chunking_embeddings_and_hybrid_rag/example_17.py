@@ -1,33 +1,33 @@
 """Lesson 17 Example: Chunking & Cosine Similarity -> Hybrid RAG with RRF.
 
-WHAT WE ARE BUILDING:
-- Part A: A sliding-window word chunker (`chunk_text`) with overlap validation,
-  plus a pure-Python `cosine_similarity()` function built with `zip()` and `math.sqrt()`.
-- Part B: A complete Hybrid RAG retriever that runs exact keyword matching and
-  bag-of-words cosine similarity in parallel, then merges their ranked lists
-  using Reciprocal Rank Fusion (`reciprocal_rank_fusion`).
+THE BIG PICTURE:
+- This lesson is Step 2 of 3 in building the Hybrid RAG Copilot
+  (`project_hybrid_rag_copilot`):
+    Step 1 (Lesson 16): Durable SQLite persistence for sessions & checkpoints.
+    Step 2 (Lesson 17): Overlapping chunking + Hybrid RAG (Keyword + Vector + RRF).
+    Step 3 (Lesson 18): Deterministic citation & grounding verification gate.
 
-WHY IT MATTERS:
+THE PROBLEM WE ARE SOLVING:
 - Zero-overlap chunking slices facts in half at chunk boundaries.
 - Vector-only search struggles with exact rare identifiers like `ERR_503`, while
   keyword-only search misses paraphrased concepts.
-- Hybrid RAG + RRF combines both signals without fragile score-scaling hacks.
+- Hybrid RAG + Reciprocal Rank Fusion (RRF) combines both signals without
+  fragile score-scaling hacks.
 
 HOW IT WORKS:
-1. `chunk_text` steps through `words` by `step = chunk_size - overlap`, slices
-   `words[start : start + chunk_size]`, and breaks once the end is reached.
-2. `tokenize` lowercases text and extracts `[a-z0-9_]+` tokens (keeping `err_503` intact).
-3. `cosine_similarity` computes `dot / (norm_a * norm_b)` with a zero-norm guard.
-4. `vocab` is built via set union `|` across all docs and the query so every
-   vector shares the same coordinate space.
-5. `reciprocal_rank_fusion` sums `1.0 / (k + rank)` with `enumerate(..., start=1)`.
+- Part A: Slides a `chunk_text` window over a runbook snippet and computes
+  `cosine_similarity` between a query vector and a chunk vector.
+- Part B: Runs exact keyword matching and bag-of-words cosine similarity on
+  incident runbook docs, then merges both ranked lists via `reciprocal_rank_fusion`.
 
 Run this file:
     python module_06_persistence_and_hybrid_rag/lessons/lesson_17_chunking_embeddings_and_hybrid_rag/example_17.py
+    python module_06_persistence_and_hybrid_rag/lessons/lesson_17_chunking_embeddings_and_hybrid_rag/example_17.py --no-interactive
 """
 
 import math  # Provides `math.sqrt()` to compute vector lengths (L2 norms)
 import re    # Provides `re.findall()` for simple word/code tokenization
+import sys   # Used to check `sys.stdin.isatty()` and CLI flags like `--no-interactive`
 
 
 def chunk_text(text: str, chunk_size: int, overlap: int) -> list[str]:
@@ -70,11 +70,7 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
 
 
 def reciprocal_rank_fusion(ranked_lists: list[list[str]], k: int = 60) -> list[tuple[str, float]]:
-    """Combine multiple ranked doc-ID lists using RRF: `sum(1 / (k + rank))`.
-
-    `k: int = 60` is a default parameter (standard smoothing constant in RRF).
-    Returns `(doc_id, fused_score)` tuples sorted highest-score first.
-    """
+    """Combine multiple ranked doc-ID lists using RRF: `sum(1 / (k + rank))`."""
     scores: dict[str, float] = {}
     for doc_list in ranked_lists:
         # `enumerate(..., start=1)` gives 1-based ranks (`1, 2, 3...`), not 0-based
@@ -85,29 +81,9 @@ def reciprocal_rank_fusion(ranked_lists: list[list[str]], k: int = 60) -> list[t
     return sorted(scores.items(), key=lambda pair: pair[1], reverse=True)
 
 
-def main() -> None:
-    """Run Part A (chunking & cosine basics) and Part B (hybrid RAG with RRF)."""
-    # ------------------------------------------------------------------
-    # PART A: Simple Chunking & Cosine Similarity Math
-    # ------------------------------------------------------------------
-    print("=== PART A: SIMPLE CHUNKING & COSINE BASICS ===")
-    sample = "one two three four five six seven"
-    print("Chunks (size=4, overlap=1):", chunk_text(sample, chunk_size=4, overlap=1))
-    # `round(..., 3)` displays 3 decimal places (`0.707` = 1 / sqrt(2), a 45-degree angle)
-    print("Cosine([1, 1, 0], [1, 0, 0]):", round(cosine_similarity([1.0, 1.0, 0.0], [1.0, 0.0, 0.0]), 3), "\n")
-
-    # ------------------------------------------------------------------
-    # PART B: Hybrid Search (Keyword + Vector Cosine + RRF)
-    # ------------------------------------------------------------------
-    print("=== PART B: HYBRID RAG RETRIEVAL (KEYWORD + VECTOR + RRF) ===")
-    docs = {
-        "doc_1": "Checkout API latency spikes often cause HTTP ERR_503 timeouts.",
-        "doc_2": "Password reset tokens expire after 15 minutes for security.",
-        "doc_3": "ERR_503 mitigation: scale checkout worker pool and check database locks.",
-    }
-    query = "ERR_503 checkout latency"
+def hybrid_search(query: str, docs: dict[str, str]) -> tuple[list[str], list[str], list[tuple[str, float]]]:
+    """Run keyword ranking, bag-of-words cosine ranking, and RRF fusion."""
     q_tokens = tokenize(query)
-
     # 1. Keyword ranking: count how many unique query tokens appear in each document
     kw_scores = {
         doc_id: sum(1 for tok in set(q_tokens) if tok in set(tokenize(text)))
@@ -119,7 +95,6 @@ def main() -> None:
     vocab = sorted({tok for text in docs.values() for tok in tokenize(text)} | set(q_tokens))
 
     def to_vec(tokens: list[str]) -> list[float]:
-        """Convert a token list into a float count vector aligned with `vocab`."""
         return [float(tokens.count(term)) for term in vocab]
 
     q_vec = to_vec(q_tokens)
@@ -128,9 +103,54 @@ def main() -> None:
 
     # 3. Reciprocal Rank Fusion merges both ranked lists without raw-score scaling issues
     fused = reciprocal_rank_fusion([keyword_ranked, vector_ranked])
+    return keyword_ranked, vector_ranked, fused
+
+
+def interactive_sandbox(docs: dict[str, str]) -> None:
+    """Let the learner test custom search queries against the Hybrid RAG retriever."""
+    print("\n--- Interactive Hybrid RAG Sandbox (Enter for default, 'q' to quit) ---")
+    while True:
+        try:
+            query = input("Search query [ERR_503 checkout latency] (or 'q' to quit): ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nExiting interactive sandbox.")
+            break
+        if query.lower() == "q":
+            break
+        query = query or "ERR_503 checkout latency"
+        kw, vec, fused = hybrid_search(query, docs)
+        print("  Keyword ranking:", kw)
+        print("  Vector ranking :", vec)
+        print("  Fused RRF top  :", [(doc_id, round(score, 4)) for doc_id, score in fused])
+
+
+def main() -> None:
+    """Run Part A (runbook chunking & cosine) and Part B (hybrid RAG with RRF)."""
+    # ------------------------------------------------------------------
+    # PART A: Runbook Chunking & Cosine Similarity Basics
+    # ------------------------------------------------------------------
+    print("=== PART A: RUNBOOK CHUNKING & COSINE BASICS ===")
+    runbook = "ERR_503 checkout latency spikes happen when worker pools saturate database locks"
+    print("Runbook chunks (size=5, overlap=2):", chunk_text(runbook, chunk_size=5, overlap=2))
+    # Query ["err_503", "checkout"] vs Chunk ["err_503", "latency"] over 3-term vocab
+    print("Cosine([1, 1, 0], [1, 0, 1]):", round(cosine_similarity([1.0, 1.0, 0.0], [1.0, 0.0, 1.0]), 3), "\n")
+
+    # ------------------------------------------------------------------
+    # PART B: Hybrid Search (Keyword + Vector Cosine + RRF)
+    # ------------------------------------------------------------------
+    print("=== PART B: HYBRID RAG RETRIEVAL (KEYWORD + VECTOR + RRF) ===")
+    docs = {
+        "doc_1": "Checkout API latency spikes often cause HTTP ERR_503 timeouts.",
+        "doc_2": "Password reset tokens expire after 15 minutes for security.",
+        "doc_3": "ERR_503 mitigation: scale checkout worker pool and check database locks.",
+    }
+    keyword_ranked, vector_ranked, fused = hybrid_search("ERR_503 checkout latency", docs)
     print("Keyword ranking:", keyword_ranked)
     print("Vector ranking :", vector_ranked)
     print("Fused RRF top  :", [(doc_id, round(score, 4)) for doc_id, score in fused])
+
+    if (sys.stdin.isatty() and "--no-interactive" not in sys.argv) or "--interactive" in sys.argv:
+        interactive_sandbox(docs)
 
 
 if __name__ == "__main__":

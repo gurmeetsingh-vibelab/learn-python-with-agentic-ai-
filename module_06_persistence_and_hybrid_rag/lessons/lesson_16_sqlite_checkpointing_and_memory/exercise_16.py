@@ -1,19 +1,21 @@
 """Lesson 16 Exercise: Build a Persistent SQLite Key-Value Memory Store.
 
-WHAT WE ARE BUILDING:
-- `SQLiteMemoryStore`: A disk-backed per-thread key-value memory store keyed by
-  `(thread_id, key) -> value` in a SQLite table `kv_memory`.
+THE BIG PICTURE:
+- This exercise is Step 1 of 3 in building the Hybrid RAG Copilot
+  (`project_hybrid_rag_copilot`).
+- You are building `SQLiteMemoryStore`, a durable per-thread key-value store
+  keyed by `(thread_id, key) -> value` in a SQLite table `kv_memory`.
 
-WHY IT MATTERS:
-- Agents often need durable key-value facts per conversation thread (e.g.,
-  `user_tier = "vip"`, `preferred_language = "en"`) that survive restarts and
-  can be overwritten cleanly as user details change.
+THE PROBLEM WE ARE SOLVING:
+- Copilots often need durable per-thread facts (e.g. `user_tier = "vip"`,
+  `preferred_mode = "hybrid"`) that survive restarts and overwrite cleanly
+  when updated—without raising `IntegrityError` or duplicating rows.
 
 HOW IT WORKS:
 1. `__init__` opens `sqlite3.connect(db_path)` and runs `CREATE TABLE IF NOT EXISTS`
    inside `with self._conn:` with composite `PRIMARY KEY (thread_id, key)`.
 2. `put` uses `INSERT OR REPLACE` with `?` placeholders so updating an existing
-   `(thread_id, key)` overwrites the old value without raising `IntegrityError`.
+   `(thread_id, key)` overwrites the old value cleanly.
 3. `get` runs a parameterized `SELECT value ...` with `.fetchone()`, returning
    `None` when `row is None` or `str(row[0])` when found.
 4. `close` calls `self._conn.close()` to release OS file locks.
@@ -21,11 +23,12 @@ HOW IT WORKS:
 How to solve:
 1. Replace `raise NotImplementedError(...)` inside each method of
    `SQLiteMemoryStore` (`__init__`, `put`, `get`, `close`) with your code.
-2. Run this file to verify your implementation against the built-in `assert` checks:
+2. Run this file to verify your implementation:
        python module_06_persistence_and_hybrid_rag/lessons/lesson_16_sqlite_checkpointing_and_memory/exercise_16.py
 """
 
 import sqlite3   # Built-in SQLite database driver
+import sys       # Used for `sys.exit(1)`, `sys.stdin.isatty()`, and `sys.argv`
 import tempfile  # Auto-cleaned temporary folder for test isolation
 from pathlib import Path  # Cross-platform file path handling (`/` operator)
 
@@ -68,8 +71,6 @@ class SQLiteMemoryStore:
     def get(self, thread_id: str, key: str) -> str | None:
         """Return stored `value` for `(thread_id, key)`, or `None` if not found.
 
-        (`-> str | None` is a union type hint: returns either a `str` or `None`.)
-
         Worked Examples:
         - `store.get("t1", "user_tier")` -> `"vip"`
         - `store.get("t1", "missing")`   -> `None`
@@ -92,23 +93,84 @@ class SQLiteMemoryStore:
         raise NotImplementedError("Implement SQLiteMemoryStore.close()")
 
 
-def run_checks() -> None:
-    """Self-test checks: `assert cond` raises AssertionError if `cond` is False."""
+def live_scenario_demo() -> None:
+    """Demonstrate the learner's SQLiteMemoryStore in a copilot restart scenario."""
+    print("\n--- Live Scenario Demo: Copilot Session Memory ---")
     with tempfile.TemporaryDirectory() as tmp:
-        db = Path(tmp) / "memory.db"
+        db = Path(tmp) / "copilot_memory.db"
         s1 = SQLiteMemoryStore(db)
-        s1.put("t1", "user_tier", "enterprise")
-        s1.put("t1", "user_tier", "vip")  # Must overwrite, not fail or duplicate
-        s1.put("t2", "user_tier", "free") # Separate thread_id keeps its own key
-        s1.close()                        # Close before opening a second handle & before temp cleanup
+        s1.put("copilot-42", "user_tier", "enterprise")
+        s1.put("copilot-42", "retrieval_mode", "hybrid_rrf")
+        s1.close()
 
-        # Re-open from disk to prove data survived closing `s1`
         s2 = SQLiteMemoryStore(db)
-        assert s2.get("t1", "user_tier") == "vip", "Expected overwritten value 'vip' for t1"
-        assert s2.get("t2", "user_tier") == "free", "Expected isolated value 'free' for t2"
-        assert s2.get("t1", "missing") is None, "Expected None for non-existent key"
+        print("Reopened thread 'copilot-42':", s2.get("copilot-42", "user_tier"), s2.get("copilot-42", "retrieval_mode"))
         s2.close()
+
+
+def interactive_playground() -> None:
+    """Interactive playground to test put/get persistence across restarts."""
+    print("\n--- Interactive Memory Playground (Enter for defaults, 'q' to quit) ---")
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / "playground.db"
+        while True:
+            try:
+                key = input("Memory key [user_tier] (or 'q' to quit): ").strip()
+                if key.lower() == "q":
+                    break
+                key = key or "user_tier"
+                val = input("Memory value [vip]: ").strip()
+                if val.lower() == "q":
+                    break
+                val = val or "vip"
+            except (EOFError, KeyboardInterrupt):
+                print("\nExiting playground.")
+                break
+
+            writer = SQLiteMemoryStore(db)
+            writer.put("copilot-play", key, val)
+            writer.close()
+
+            reader = SQLiteMemoryStore(db)
+            print(f"  -> Read back ('copilot-play', {key!r}) = {reader.get('copilot-play', key)!r}")
+            reader.close()
+
+
+def run_checks() -> None:
+    """Run friendly [PASS]/[FAIL] checks for SQLiteMemoryStore."""
+    checks = [
+        ("Overwrite existing key for t1", lambda s: s.get("t1", "user_tier") == "vip"),
+        ("Isolate separate thread t2", lambda s: s.get("t2", "user_tier") == "free"),
+        ("Return None for missing key", lambda s: s.get("t1", "missing") is None),
+    ]
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "memory.db"
+            s1 = SQLiteMemoryStore(db)
+            s1.put("t1", "user_tier", "enterprise")
+            s1.put("t1", "user_tier", "vip")
+            s1.put("t2", "user_tier", "free")
+            s1.close()
+
+            s2 = SQLiteMemoryStore(db)
+            failed = False
+            for label, fn in checks:
+                if fn(s2):
+                    print(f"[PASS] {label}")
+                else:
+                    print(f"[FAIL] {label}")
+                    failed = True
+            s2.close()
+            if failed:
+                sys.exit(1)
+    except NotImplementedError as exc:
+        print(f"[TODO] {exc} — complete the TODO methods in SQLiteMemoryStore and re-run.")
+        sys.exit(1)
+
     print("All Lesson 16 checks passed!")
+    live_scenario_demo()
+    if (sys.stdin.isatty() and "--no-interactive" not in sys.argv) or "--interactive" in sys.argv:
+        interactive_playground()
 
 
 if __name__ == "__main__":
