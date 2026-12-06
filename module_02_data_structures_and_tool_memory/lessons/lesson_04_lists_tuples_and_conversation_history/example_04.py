@@ -1,10 +1,10 @@
-"""Lesson 04 Example: Lists & Tuples -> Sliding Conversation History & Audit Logs.
+"""Lesson 04 Example: Lists, Tuples & Sequence Methods -> Sliding Conversation History.
 
 THE BIG PICTURE:
 This lesson is Step 1 of 3 in building the Module 02 Memory & Tool Dispatcher project
 (`project_memory_and_tool_dispatcher`). Before an agent can dispatch tools or budget tokens,
-it needs ordered working memory (a `list` of messages) and a tamper-resistant audit log
-(a `list` of immutable `tuple` records).
+it needs ordered working memory (a mutable `list` of messages) and a tamper-resistant audit
+log (a `list` of immutable `tuple` records).
 
 THE PROBLEM WE ARE SOLVING:
 LLMs are stateless—your Python runtime must resend conversation history on every turn.
@@ -12,8 +12,9 @@ Without a sliding window, long sessions blow past context limits and waste token
 immutable tuple audit records, historical tool logs could be mutated accidentally.
 
 HOW IT WORKS:
-1. Part A introduces core `list` operations (`[0]`, `[-1]`, `[-2:]`, `.append()`, `len()`)
-   and `tuple` unpacking (`step, tool, status = entry`) using agent messages and logs.
+1. Part A demonstrates core `list` methods (`.append()`, `.extend()`, `.insert()`, `.pop()`,
+   `.copy()`), indexing (`[0]`, `[-1]`), slicing (`[-2:]`, `[::-1]`), and `tuple` methods
+   (`.count()`, `.index()`, unpacking) using agent messages and audit records.
 2. Part B applies those tools to `apply_sliding_window()` (pinning index `0` as the system
    prompt while keeping only the newest `max_recent_turns` messages) and an audit trail.
 3. An interactive sandbox at the end lets you experiment with different window sizes.
@@ -47,8 +48,36 @@ def apply_sliding_window(messages: list[str], max_recent_turns: int) -> list[str
     return [system_message] + conversation[-max_recent_turns:]
 
 
+def demo_list_and_tuple_basics() -> None:
+    """Part A: Demonstrate list methods, slicing, copying, and tuple unpacking/methods."""
+    print("=== PART A1: LIST CREATION & MUTATION METHODS ===")
+    working_memory = ["system: Never expose API keys."]
+    working_memory.append("user: Check auth service")               # Add 1 item at the end
+    working_memory.extend(["tool: auth=ok", "assistant: Healthy"]) # Add multiple items individually
+    working_memory.insert(1, "system: Keep replies concise")       # Insert at index 1
+
+    backup_memory = working_memory.copy()   # Independent shallow copy (mutating backup won't change original)
+    discarded = backup_memory.pop()         # `.pop()` removes & returns the last item
+    print("Working memory count len():", len(working_memory))
+    print("Pinned system prompt [0]:  ", working_memory[0])
+    print("Newest message [-1]:       ", working_memory[-1])
+    print("Last 2 turns (slice [-2:]):", working_memory[-2:])
+    print("Popped from backup copy:   ", discarded, "| Original len still:", len(working_memory))
+
+    print("\n=== PART A2: TUPLE IMMUTABILITY, METHODS & UNPACKING ===")
+    # Tuples `( ... )` are immutable (locked). Methods: `.count(x)` and `.index(x)`.
+    audit_entry = (1, "query_metrics", "ok")
+    step, tool_name, status = audit_entry   # Unpack all 3 positions into variables
+    print(f"Unpacked tuple -> step={step}, tool={tool_name}, status={status}")
+    print("Tuple .count('ok'):", audit_entry.count("ok"), "| .index('query_metrics'):", audit_entry.index("query_metrics"))
+
+    # 1-item tuple MUST have a trailing comma `(item,)`, otherwise `(item)` is just `item`!
+    single_tag = ("p1_incident",)
+    print("1-item tuple type:", type(single_tag).__name__, "\n")
+
+
 def interactive_sandbox(history: list[str]) -> None:
-    """Let the learner test sliding-window sizes and append new turns interactively."""
+    """Let the learner test sliding-window sizes interactively."""
     print("\n=== INTERACTIVE SANDBOX: SLIDING WINDOW ===")
     print("Test how `apply_sliding_window()` trims a 6-message agent history.")
     print("Enter a window size (e.g. 0, 2, 4), press Enter for default (2), or 'q' to quit.")
@@ -74,31 +103,14 @@ def interactive_sandbox(history: list[str]) -> None:
 
         windowed = apply_sliding_window(history, max_recent_turns=turns)
         print(f"Kept {len(windowed)}/{len(history)} messages (max_recent_turns={turns}):")
+        # `enumerate(windowed)` yields `(index, item)` pairs cleanly without a manual counter.
         for idx, msg in enumerate(windowed):
             print(f"  [{idx}] {msg}")
 
 
 def main() -> None:
     """Entry point (`-> None` means main() prints output and returns nothing)."""
-    # ------------------------------------------------------------------
-    # PART A: Core Python Basics in the Agent Memory Domain
-    # ------------------------------------------------------------------
-    print("=== PART A: LIST & TUPLE BASICS (AGENT MEMORY DOMAIN) ===")
-    recent_messages = [
-        "system: Never expose API keys.",
-        "user: Check auth service",
-    ]
-    recent_messages.append("tool: auth-api=healthy")  # `.append()` mutates the list in place
-    print("Working memory:", recent_messages)
-    print("Message count len():", len(recent_messages))
-    print("Pinned system prompt [0]:", recent_messages[0])
-    print("Newest observation [-1]:", recent_messages[-1])
-    print("Last 2 turns (slice [-2:]):", recent_messages[-2:])
-
-    # Tuple = immutable (locked) record; unpacking splits positions into named variables
-    audit_entry = (1, "query_metrics", "ok")
-    step, tool_name, status = audit_entry
-    print(f"Audit tuple unpacked -> step={step}, tool={tool_name}, status={status}\n")
+    demo_list_and_tuple_basics()
 
     # ------------------------------------------------------------------
     # PART B: Agent Sliding Context Window & Immutable Audit Log
@@ -122,8 +134,8 @@ def main() -> None:
     trimmed = apply_sliding_window(history, max_recent_turns=3)
 
     print("Trimmed Context Window (system + last 3 turns):")
-    for msg in trimmed:
-        print(f"  {msg}")
+    for idx, msg in enumerate(trimmed):
+        print(f"  [{idx}] {msg}")
 
     print("\nImmutable Audit Log:")
     # Tuple unpacking right inside the `for` loop header:

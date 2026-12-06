@@ -8,17 +8,25 @@
 | :--- | :--- | :--- |
 | **Dictionary (`dict`)** | A lookup table storing **key -> value** pairs inside `{ }`. Instead of searching by position (`0, 1, 2`), you look things up instantly by name. | `prices = {"coffee": 3.50, "tea": 2.50}` -> `prices["coffee"]` gives `3.5` |
 | **Key & Value** | The **key** is the unique label you search by; the **value** is the data stored under that label. | In `{"search_kb": fn}`, `"search_kb"` is the key and `fn` is the value. |
-| **`KeyError`** | The crash Python raises if you ask for `d["missing"]` when `"missing"` is not in the dictionary. | `{"a": 1}["b"]` -> `KeyError: 'b'` |
+| **`KeyError`** | The crash Python raises if you ask for `d["missing"]` when `"missing"` is not in the dictionary (or call `s.remove("missing")` on a set). | `{"a": 1}["b"]` -> `KeyError: 'b'` |
 | **`.get(key, default)`** | Safe dictionary lookup: returns the value if `key` exists, or `default` (instead of crashing) if it does not. | `prices.get("juice", 0.0)` -> `0.0` |
-| **`.items()`** | Dictionary method returning `(key, value)` pairs so a `for` loop can unpack both at once. | `for k, v in prices.items(): ...` |
-| **Set (`set`)** | An unordered collection that keeps **only unique items** (duplicates are erased automatically) and checks membership in instant `O(1)` time. | `set(["a", "a", "b"])` -> `{"a", "b"}` |
+| **`.items()` / `.keys()` / `.values()`** | Dictionary methods returning `(key, value)` pairs, all keys, or all values for looping. | `for k, v in prices.items(): ...` |
+| **Set (`set`)** | An **unordered** collection of **unique, hashable** items. Duplicates are erased automatically, and membership checks (`in`) run in instant `O(1)` time. | `set(["a", "a", "b"])` -> `{"a", "b"}` |
 | **`set()` vs. `{}`** | `{}` creates an **empty dictionary**; you must write `set()` to create an **empty set**. | `seen = set()` (empty set), `d = {}` (empty dict) |
-| **`.add(item)`** | Set method that inserts one unique item into a `set` in place (sets use `.add()`, whereas lists use `.append()`). | `seen_calls.add(("search_kb", "503"))` |
-| **`sorted(collection)`** | Built-in function that returns a brand-new alphabetically/numerically ordered **`list`** from any collection (essential for unordered sets). | `sorted({"rag", "agents"})` -> `['agents', 'rag']` |
+| **`.add(item)`** | Set method that inserts **one** item into a `set` in place. If the item is already there, the set stays unchanged (no error, no duplicate). | `tags.add("rag")` |
+| **`.update(iterable)`** | Set method that adds **multiple** items at once from a `list`, `tuple`, `str`, or another `set`. | `tags.update(["evals", "mcp"])` |
+| **`.remove(item)` vs. `.discard(item)`** | Both delete an item from a set in place. **`.remove()` crashes with `KeyError`** if the item is missing; **`.discard()` safely does nothing**. | `tags.discard("old_tool")` (safe!) |
+| **`.pop()` / `.clear()` (Set)** | `.pop()` removes and returns an arbitrary item from a non-empty set (raises `KeyError` if empty); `.clear()` removes all items. | `tags.clear()` -> `set()` |
+| **Union (`A \| B` / `A.union(B)`)** | Combines all unique items from `A` **and** `B` into a brand-new set. | `{"a", "b"} \| {"b", "c"}` -> `{"a", "b", "c"}` |
+| **Intersection (`A & B` / `A.intersection(B)`)** | Keeps only items present in **both** `A` and `B`. | `{"a", "b"} & {"b", "c"}` -> `{"b"}` |
+| **Difference (`A - B` / `A.difference(B)`)** | Items present in `A` that are **missing** from `B`. Order matters (`A - B` != `B - A`). | `{"read", "delete"} - {"read"}` -> `{"delete"}` |
+| **Symmetric Difference (`A ^ B`)** | Items in `A` or `B`, **but not in both** (mismatches between two sets). | `{"a", "b"} ^ {"b", "c"}` -> `{"a", "c"}` |
+| **Subset / Superset (`<=`, `>=`, `.issubset()`)** | `A <= B` (`A.issubset(B)`) is `True` if every item of `A` is inside `B`. `A >= B` (`A.issuperset(B)`) means `A` contains all of `B`. | `{"read"} <= {"read", "search"}` -> `True` |
+| **`.isdisjoint(other)`** | Returns `True` if two sets share **zero** items in common. | `{"read"}.isdisjoint({"delete"})` -> `True` |
+| **`sorted(collection)`** | Built-in function returning a brand-new alphabetically/numerically ordered **`list`** from any collection (essential for unordered sets). | `sorted({"rag", "agents"})` -> `['agents', 'rag']` |
 | **`in` / `not in`** | Membership check returning `True` or `False`—tests whether a key is in a `dict` or an item is in a `set`. | `if tool_name not in registry:` |
 | **`O(1)` Lookup** | "Constant time"—checking `"x" in my_set` or `my_dict["x"]` takes roughly the same tiny fraction of a microsecond for 10 items or 1,000,000 items. | `"search_kb" in allowed_tools` |
-| **Hashable** | Any immutable value Python can turn into a quick lookup fingerprint (`str`, `int`, `tuple` of strings). Only hashable values can be `dict` keys or `set` items! | `("search_kb", "503")` is hashable; `["search_kb", "503"]` is **not**. |
-| **Set Difference (`A - B`)** | Items present in set `A` that are **missing** from set `B`. Great for catching unauthorized requests. | `{"read", "delete"} - {"read"}` -> `{"delete"}` |
+| **Hashable / `frozenset`** | Any immutable value Python can turn into a quick lookup fingerprint (`str`, `int`, `tuple` of strings, `frozenset`). Lists and normal `set`s are mutable, so they are **not** hashable. | `("search_kb", "503")` is hashable; `["search_kb", "503"]` is **not**. |
 | **First-Class Function** | In Python, functions are values just like strings or numbers—you can store a function inside a `dict` without calling it yet. | `reg = {"ping": ping_fn}` (no `()`!) -> call later via `reg["ping"]()` |
 | **`Callable[[Arg], Return]`** | A type hint imported from `typing` describing a function's input and output types. | `Callable[[str], str]` = function taking 1 `str` and returning 1 `str` |
 | **`!r` (`repr` Format)** | An f-string suffix that prints a value with Python quotes/brackets visible so strings like `'503 spikes'` stand out clearly in logs. | `arg = "hi"; f"{arg!r}"` -> `"'hi'"` |
@@ -63,44 +71,155 @@ if "juice" in menu_prices:          # Checks KEYS of the dict (not values!)
     print(menu_prices["juice"])
 ```
 
-### 1.3 Looping Over a Dictionary
+### 1.3 Looping Over a Dictionary (`.keys()`, `.values()`, `.items()`)
 ```python
 for item in menu_prices:                     # Loops over keys: "coffee", "tea"
     print(item)
+
+for price in menu_prices.values():           # Loops over values only: 3.75, 2.5
+    print(price)
 
 for item, price in menu_prices.items():      # Unpacks both key AND value!
     print(f"{item}: ${price:.2f}")
 ```
 
-### 1.4 Sets (`set`) — Uniqueness, `.add()`, and Empty Set Syntax
-Suppose an agent scrapes links and collects `["python", "agents", "python", "rag"]`. How do you erase duplicates and check fast if `"rag"` was already seen?
+---
 
-Use a **`set`**:
+### 1.4 Sets (`set`): Definition, Properties & Modification Methods
+
+#### What Is a `set`? (Definition Stage)
+A Python **`set`** is a built-in collection with **three defining rules**:
+1. **Unique items only:** A set can never hold duplicates. If you add `"search_kb"` twice, Python keeps only one copy.
+2. **Unordered (no index positions):** Unlike a `list`, a `set` has no "first" or "second" slot. Writing `my_set[0]` raises `TypeError: 'set' object is not subscriptable`.
+3. **Fast `O(1)` lookup & hashable items only:** Python stores set items by a math fingerprint ("hash"), so `"search_kb" in my_set` is nearly instantaneous even with 100,000 items—but only **immutable (hashable)** values (`str`, `int`, `float`, `tuple` of strings) can go inside a set. Lists and dicts cannot.
+
+#### How to Create Sets (and the `{}` Trap!)
 ```python
+# 1. Literal curly braces (when at least 1 item is inside)
+allowed = {"search_kb", "read_logs"}
+
+# 2. Converting a list, tuple, or string with set(...) removes duplicates automatically
 raw_tags = ["python", "agents", "python", "rag"]
-unique_tags = set(raw_tags)     # Converts list -> set: {'python', 'agents', 'rag'}
-unique_tags.add("evals")        # Notice sets use .add(), NOT .append()!
-print("rag" in unique_tags)     # True (instant O(1) lookup!)
-```
-**Two crucial details every Python developer must know about sets:**
-1. **Empty set vs. empty dict:**
-   ```python
-   empty_dict = {}     # Python creates a DICTIONARY!
-   empty_set = set()   # ALWAYS write set() for an empty set!
-   ```
-2. **Sets have NO guaranteed order:**
-   If you print `unique_tags`, Python can display the items in any order! That is why `example_05.py` wraps it in **`sorted(unique_tags)`**—`sorted(...)` turns any collection into an alphabetically ordered **`list`** (`['agents', 'python', 'rag']`).
+unique_tags = set(raw_tags)          # {'python', 'agents', 'rag'}
+unique_letters = set("abca")         # {'a', 'b', 'c'}
 
-### 1.5 Set Math (`-`, `&`, `|`) for Permissions & Diffs
-Sets shine when comparing two groups of permissions or items:
+# 3. CRITICAL: Empty set vs. empty dictionary!
+empty_dict = {}                      # Python creates a DICTIONARY, NOT a set!
+empty_set = set()                    # ALWAYS write set() for an empty set!
+print(type(empty_dict).__name__)     # dict
+print(type(empty_set).__name__)      # set
+```
+
+#### Adding & Removing Items: `.add()`, `.update()`, `.remove()`, `.discard()`, `.pop()`, `.clear()`
+Notice that sets do **not** have `.append()` (because there is no "end" of an unordered set!). Instead, Python gives you these exact methods:
+
+**Example 1 — Adding one item (`.add()`) vs. adding many items (`.update()`):**
 ```python
-requested = {"read_logs", "write_config", "delete_db"}
-allowed   = {"read_logs", "search_kb"}
+tools = {"search_kb"}
 
-print(requested - allowed)   # Difference:   {'write_config', 'delete_db'} (unauthorized!)
-print(requested & allowed)   # Intersection: {'read_logs'} (present in BOTH!)
-print(requested | allowed)   # Union:        all unique items combined
+tools.add("read_logs")               # Adds 1 item -> {'search_kb', 'read_logs'}
+tools.add("read_logs")               # Already exists -> silently ignored (no duplicate!)
+
+# `.update(iterable)` adds ALL items from a list, tuple, or another set in place
+tools.update(["check_health", "search_kb", "list_services"])
+print(sorted(tools))
 ```
+**Output:**
+```text
+['check_health', 'list_services', 'read_logs', 'search_kb']
+```
+*(Why `sorted(tools)`? Because sets have no guaranteed print order, `sorted(...)` turns any set into a clean alphabetical `list` for readable output and deterministic tests!)*
+
+**Example 2 — Safe vs. Strict Removal (`.discard()` vs. `.remove()`, `.pop()`, `.clear()`):**
+```python
+tools = {"search_kb", "read_logs", "restart_worker"}
+
+# `.remove(x)` deletes x — BUT CRASHES with KeyError if x is missing!
+tools.remove("restart_worker")       # OK, removes "restart_worker"
+# tools.remove("restart_worker")     # CRASH! KeyError: 'restart_worker'
+
+# `.discard(x)` deletes x if present, and DOES NOTHING if x is missing (safe!)
+tools.discard("restart_worker")      # No error! Safe for cleanup code.
+tools.discard("read_logs")           # Removes "read_logs"
+print("After discard:", sorted(tools))
+
+# `.pop()` removes and returns an arbitrary item (raises KeyError if set is empty)
+removed_item = tools.pop()
+print("Popped:", removed_item, "| Remaining:", tools)
+
+# `.clear()` empties the entire set in place (leaving set(), NOT None)
+tools.clear()
+print("After clear:", tools)
+```
+**Output:**
+```text
+After discard: ['search_kb']
+Popped: search_kb | Remaining: set()
+After clear: set()
+```
+
+---
+
+### 1.5 Set Math & Comparison Methods (`|`, `&`, `-`, `^`, `<=`, `>=`, `.isdisjoint()`)
+
+Sets shine whenever you compare two groups—such as *"tools the agent requested"* vs. *"tools this user role is allowed to run"*.
+
+Every set operation comes in **two forms**: a short **operator** (`|`, `&`, `-`, `^`) and a **named method** (`.union()`, `.intersection()`, `.difference()`, `.symmetric_difference()`).
+- **Important difference:** Operators require **both sides** to be `set`s (`set_a | set_b`), whereas named methods accept **any iterable** on the right side (`set_a.union(["x", "y"])`)!
+
+**Example 1 — All 4 Set Math Operations Side by Side:**
+```python
+requested = {"search_kb", "read_logs", "restart_worker"}
+allowed   = {"search_kb", "read_logs", "view_metrics"}
+
+# 1. UNION (| or .union): Everything in EITHER set (combined unique items)
+print("Union (|):       ", sorted(requested | allowed))
+
+# 2. INTERSECTION (& or .intersection): Only items present in BOTH sets
+print("Intersection (&):", sorted(requested & allowed))
+
+# 3. DIFFERENCE (- or .difference): In left set, NOT in right set (ORDER MATTERS!)
+print("Requested - Allowed:", sorted(requested - allowed))   # Unauthorized requests!
+print("Allowed - Requested:", sorted(allowed - requested))   # Allowed but unused!
+
+# 4. SYMMETRIC DIFFERENCE (^ or .symmetric_difference): In ONE set only (mismatches!)
+print("Sym Diff (^):    ", sorted(requested ^ allowed))
+```
+**Output:**
+```text
+Union (|):        ['read_logs', 'restart_worker', 'search_kb', 'view_metrics']
+Intersection (&): ['read_logs', 'search_kb']
+Requested - Allowed: ['restart_worker']
+Allowed - Requested: ['view_metrics']
+Sym Diff (^):     ['restart_worker', 'view_metrics']
+```
+
+**Example 2 — Relationship Checks (`.issubset()`, `.issuperset()`, `.isdisjoint()`):**
+```python
+required_for_task = {"search_kb", "read_logs"}
+analyst_perms     = {"search_kb", "read_logs", "view_metrics"}
+intern_perms      = {"search_kb"}
+admin_only        = {"drop_db", "rotate_keys"}
+
+# Subset (<= or .issubset): Does analyst have EVERY tool required for the task?
+print("Analyst can run task? ", required_for_task.issubset(analyst_perms))   # True
+print("Intern can run task?  ", required_for_task <= intern_perms)           # False
+
+# Superset (>= or .issuperset): Does analyst_perms contain all of required_for_task?
+print("Analyst covers reqs?  ", analyst_perms.issuperset(required_for_task)) # True
+
+# Disjoint (.isdisjoint): Do intern_perms and admin_only share ZERO tools?
+print("Zero overlap w/ admin?", intern_perms.isdisjoint(admin_only))         # True
+```
+**Output:**
+```text
+Analyst can run task?  True
+Intern can run task?   False
+Analyst covers reqs?   True
+Zero overlap w/ admin? True
+```
+
+---
 
 ### 1.6 Storing Functions Inside a Dictionary (No Parentheses `()`!)
 This is one of the coolest powers of Python—and it is used in every AI tool framework:
@@ -214,6 +333,28 @@ To fetch: ['https://a.dev', 'https://b.dev']
 Total visited: 3
 ```
 
+### 2.4 Example 3: Merging Role Permissions & Auditing Capability Gaps
+Suppose an agent inherits base `"viewer"` tools, receives extra `"oncall"` tools via `.update()`, revokes a deprecated tool safely via `.discard()`, and checks whether a workflow's required tools are a subset (`<=`) of its effective permissions:
+
+```python
+effective_tools = {"search_kb", "read_logs"}
+effective_tools.update(["check_health", "deprecated_ping"])  # Grant batch of tools
+effective_tools.discard("deprecated_ping")                    # Safe removal (no crash if missing)
+
+workflow_needs = {"search_kb", "check_health"}
+missing = workflow_needs - effective_tools
+
+print("Effective tools:", sorted(effective_tools))
+print("Can run workflow?", workflow_needs.issubset(effective_tools))
+print("Missing tools:", missing)
+```
+**Output:**
+```text
+Effective tools: ['check_health', 'read_logs', 'search_kb']
+Can run workflow? True
+Missing tools: set()
+```
+
 ---
 
 ## Practice: Run the Example & Exercise
@@ -230,14 +371,19 @@ python module_02_data_structures_and_tool_memory/lessons/lesson_05_dicts_sets_an
 ## Common Pitfalls
 
 1. **Writing `{}` for an empty `set`:** `{}` creates an empty `dict`! Always write `set()`.
-2. **Calling functions during registration (`{"search": fn()}`):** Omit `()` so the function itself is stored (`{"search": fn}`).
-3. **Using `d[key]` on untrusted input:** Raises `KeyError` on missing keys—check `key in d` or use `d.get(key, fallback)`.
-4. **Calling `.append()` on a `set`:** Lists use `.append()`, whereas sets use `.add()` (`AttributeError: 'set' object has no attribute 'append'`).
-5. **Using a `set` when order matters:** Sets do not preserve insertion order; keep a `list` for order and a `set` for fast deduplication.
+2. **Indexing a `set` like `my_set[0]`:** Sets are unordered and have no positions (`TypeError: 'set' object is not subscriptable`). Use `sorted(my_set)` or loop with `for item in my_set:`.
+3. **Using `.remove()` when an item might be missing:** `.remove("x")` raises `KeyError` if `"x"` isn't in the set—use `.discard("x")` for safe cleanup.
+4. **Calling `.append()` on a `set`:** Lists use `.append()`, whereas sets use `.add()` (for 1 item) or `.update()` (for many items).
+5. **Putting a `list` inside a `set`:** Lists are mutable and unhashable (`TypeError: unhashable type: 'list'`). Store a `tuple` like `("search_kb", "503")` instead.
+6. **Calling functions during registration (`{"search": fn()}`):** Omit `()` so the function itself is stored (`{"search": fn}`).
+7. **Using `d[key]` on untrusted input:** Raises `KeyError` on missing keys—check `key in d` or use `d.get(key, fallback)`.
 
 ### Quick Check Questions
 1. What is the difference between `d["missing"]` and `d.get("missing", "default")`? *(Answer: `d["missing"]` crashes with `KeyError`; `.get()` safely returns `"default"`.)*
-2. What does `from typing import Callable` + `Callable[[str], str]` describe? *(Answer: A function taking one `str` argument and returning one `str`.)*
-3. Why must an empty set be created with `set()` instead of `{}`? *(Answer: `{}` creates an empty dictionary.)*
-4. Why does `seen_calls` store `(tool_name, argument)` tuples instead of `[tool_name, argument]` lists? *(Answer: Tuples are immutable and hashable, so they can live inside a `set`; lists cannot.)*
-5. What does `{arg!r}` print when `arg = "hello"`? *(Answer: `'hello'` — with quotes via `repr()`.)*
+2. Why must an empty set be created with `set()` instead of `{}`? *(Answer: `{}` creates an empty dictionary.)*
+3. What is the difference between `s.remove("x")` and `s.discard("x")` when `"x"` is not in `s`? *(Answer: `.remove("x")` raises `KeyError`; `.discard("x")` safely does nothing.)*
+4. When do you use `s.add(x)` vs. `s.update(items)`? *(Answer: `.add(x)` inserts a single item; `.update(items)` adds all items from an iterable like a `list` or another `set`.)*
+5. How do `A | B`, `A & B`, `A - B`, and `A ^ B` differ? *(Answer: `|` combines both sets; `&` keeps items in both; `-` keeps items in `A` not in `B`; `^` keeps items in one set only, excluding shared items.)*
+6. What does `required.issubset(allowed)` (or `required <= allowed`) check? *(Answer: Whether every item in `required` is also present in `allowed`.)*
+7. Why does `seen_calls` store `(tool_name, argument)` tuples instead of `[tool_name, argument]` lists? *(Answer: Tuples are immutable and hashable, so they can live inside a `set`; lists cannot.)*
+8. What does `from typing import Callable` + `Callable[[str], str]` describe? *(Answer: A function taking one `str` argument and returning one `str`.)*

@@ -1,19 +1,21 @@
-"""Lesson 05 Example: Dicts & Sets -> Dynamic Tool Registry & RBAC Enforcement.
+"""Lesson 05 Example: Dicts, Sets & Set Methods -> Dynamic Tool Registry & RBAC.
 
 THE BIG PICTURE:
 This lesson is Step 2 of 3 in building the Module 02 Memory & Tool Dispatcher project
 (`project_memory_and_tool_dispatcher`). After setting up working memory and audit logs
-(Lesson 04), the agent needs a safe way to look up tools (`dict`), enforce role
-permissions (`set`), and block infinite duplicate tool loops (`set` of `tuple`s).
+(Lesson 04), the agent needs a safe way to look up tools (`dict`), manage and compare
+role permissions (`set` & set methods), and block duplicate tool loops (`set` of `tuple`s).
 
 THE PROBLEM WE ARE SOLVING:
-Hardcoding `if/elif` chains for every tool doesn't scale past a few tools. Storing
-first-class functions in a `dict` lets you add tools without changing the dispatcher,
-while `set` membership gives instant O(1) security and loop-deduplication checks.
+1. Hardcoding `if/elif` chains for every tool doesn't scale. Storing first-class functions
+   in a `dict` lets you add tools without changing the dispatcher.
+2. Role permissions, capability checks, and duplicate-call guards require fast O(1) uniqueness
+   and group comparisons—which is exactly what Python `set`s and their methods provide.
 
 HOW IT WORKS:
-1. Part A demonstrates `dict` lookups (`.get()`), `set()` deduplication, `sorted()`,
-   and set difference (`A - B`) using tool metadata and role permissions.
+1. Part A demonstrates `dict` lookups (`.get()`, `.items()`) and `set` creation/methods:
+   `.add()`, `.update()`, `.discard()` vs `.remove()`, `|` (union), `&` (intersection),
+   `-` (difference), `^` (symmetric difference), `.issubset()`, and `.isdisjoint()`.
 2. Part B stores function objects without `()` in `registry` and runs 3 safety gates
    before invoking `registry[tool_name](argument)`.
 3. An interactive sandbox at the end lets you test tool calls against the 3 gates.
@@ -35,6 +37,11 @@ def tool_search_kb(query: str) -> str:
 def tool_restart_worker(service: str) -> str:
     """Restart a production service worker (high-risk action)."""
     return f"Restarted worker for '{service}'."
+
+
+def tool_read_logs(service: str) -> str:
+    """Read recent error logs for a service (safe read-only action)."""
+    return f"Logs for '{service}': 2 timeouts in last 5m."
 
 
 def dispatch_tool(
@@ -63,6 +70,50 @@ def dispatch_tool(
     seen_calls.add(call_signature)    # Sets use `.add()`, whereas lists use `.append()`
     tool_fn = registry[tool_name]     # Fetch the stored function object
     return tool_fn(argument)          # Now invoke it with `(argument)`!
+
+
+def demo_dict_and_set_methods() -> set[str]:
+    """Part A: Demonstrate dict lookups plus core set creation, mutation, and math methods."""
+    print("=== PART A1: DICT BASICS (TOOL METADATA) ===")
+    tool_docs = {
+        "search_kb": "Look up incident runbooks",
+        "read_logs": "Inspect recent service logs",
+        "restart_worker": "Restart a production service worker",
+    }
+    print("search_kb doc:", tool_docs["search_kb"])
+    # `.get(key, fallback)` safely returns the fallback instead of crashing with KeyError
+    print("drop_db doc (safe .get):", tool_docs.get("drop_db", "Unknown tool"))
+    for name, summary in tool_docs.items():   # `.items()` unpacks (key, value) pairs
+        print(f"  * {name}: {summary}")
+
+    print("\n=== PART A2: SET CREATION & MODIFICATION METHODS ===")
+    # A `set` stores UNIQUE, UNORDERED, HASHABLE items. Empty set MUST be `set()`, never `{}`!
+    requested_list = ["search_kb", "restart_worker", "search_kb", "read_logs"]
+    unique_requested = set(requested_list)    # `set(...)` removes duplicates automatically
+    print("Deduplicated via set():", sorted(unique_requested))
+
+    # `.add(x)` inserts 1 item; `.update(iterable)` inserts multiple items at once
+    viewer_permissions = {"search_kb"}
+    viewer_permissions.add("read_logs")
+    viewer_permissions.update(["search_kb", "deprecated_ping"])  # "search_kb" is not duplicated!
+
+    # `.discard(x)` removes x safely (does NOTHING if missing), whereas `.remove(x)` raises KeyError
+    viewer_permissions.discard("deprecated_ping")
+    viewer_permissions.discard("never_existed")  # Safe! No KeyError
+    print("Viewer permissions after .add/.update/.discard:", sorted(viewer_permissions))
+
+    print("\n=== PART A3: SET MATH & RELATIONSHIP CHECKS ===")
+    admin_only = {"restart_worker", "rotate_keys"}
+    workflow_needs = {"search_kb", "read_logs"}
+
+    print("Union (|):            ", sorted(viewer_permissions | admin_only))       # All combined
+    print("Intersection (&):     ", sorted(unique_requested & viewer_permissions)) # Allowed requests
+    print("Difference (-):       ", sorted(unique_requested - viewer_permissions)) # Blocked requests
+    print("Symmetric Diff (^):   ", sorted(unique_requested ^ viewer_permissions)) # In one set only
+    print("Workflow subset (<=)? ", workflow_needs.issubset(viewer_permissions))    # True
+    print("Disjoint w/ admin?    ", viewer_permissions.isdisjoint(admin_only), "\n")  # True
+
+    return viewer_permissions
 
 
 def interactive_sandbox(
@@ -98,25 +149,8 @@ def interactive_sandbox(
 
 
 def main() -> None:
-    """Entry point demonstrating dict/set basics and dynamic tool dispatching."""
-    # ------------------------------------------------------------------
-    # PART A: Core Python Basics in the Tool-Dispatch Domain
-    # ------------------------------------------------------------------
-    print("=== PART A: DICT & SET BASICS (TOOL-DISPATCH DOMAIN) ===")
-    tool_docs = {
-        "search_kb": "Look up incident runbooks",
-        "restart_worker": "Restart a production service worker",
-    }
-    print("search_kb doc:", tool_docs["search_kb"])
-    # `.get(key, fallback)` safely returns the fallback instead of crashing with KeyError
-    print("drop_db doc (safe .get):", tool_docs.get("drop_db", "Unknown tool"))
-
-    requested_tools = ["search_kb", "restart_worker", "search_kb"]
-    unique_requested = set(requested_tools)  # Converting list -> set erases duplicates automatically
-    # Sets are unordered, so `sorted(...)` returns a clean alphabetical list
-    print("Unique requested tools:", sorted(unique_requested))
-    viewer_permissions = {"search_kb"}
-    print("Blocked for viewer (set diff):", unique_requested - viewer_permissions, "\n")
+    """Entry point demonstrating dict/set methods and dynamic tool dispatching."""
+    viewer_permissions = demo_dict_and_set_methods()
 
     # ------------------------------------------------------------------
     # PART B: Dynamic Tool Registry, RBAC Set & Loop Deduplication
@@ -125,15 +159,17 @@ def main() -> None:
     # Store function objects WITHOUT `()` so they only run when dispatched later
     registry: dict[str, Callable[[str], str]] = {
         "search_kb": tool_search_kb,
+        "read_logs": tool_read_logs,
         "restart_worker": tool_restart_worker,
     }
     seen_calls: set[tuple[str, str]] = set()  # Empty set MUST use `set()`, NOT `{}` (which is a dict!)
 
     test_calls = [
         ("search_kb", "503 spikes"),
-        ("search_kb", "503 spikes"),        # duplicate call
-        ("restart_worker", "billing-api"),  # unauthorized for viewer role
-        ("drop_database", "prod"),          # hallucinated tool
+        ("search_kb", "503 spikes"),        # duplicate call -> blocked by Gate 3
+        ("read_logs", "billing-api"),       # allowed read-only call
+        ("restart_worker", "billing-api"),  # unauthorized for viewer -> blocked by Gate 2
+        ("drop_database", "prod"),          # hallucinated tool -> blocked by Gate 1
     ]
 
     # Tuple unpacking in `for`: splits each `(tool, arg)` pair into `name` and `arg`

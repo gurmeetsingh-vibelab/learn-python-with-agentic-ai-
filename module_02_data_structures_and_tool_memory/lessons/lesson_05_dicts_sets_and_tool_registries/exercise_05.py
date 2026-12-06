@@ -1,15 +1,17 @@
-"""Lesson 05 Exercise: Tool Registry & Deduplicating Research Frontier.
+"""Lesson 05 Exercise: Set Methods, RBAC & Deduplicating Research Frontier.
 
 THE BIG PICTURE:
 This exercise is Step 2 of 3 in the Module 02 Memory & Tool Dispatcher project
-(`project_memory_and_tool_dispatcher`). Here you implement the O(1) `set` permission
-checker and order-preserving deduplicator that protect an agent from unauthorized
-tool calls and redundant work.
+(`project_memory_and_tool_dispatcher`). Here you implement the `set`-based permission
+auditor, safe role-update checker, and order-preserving URL deduplicator that protect an
+agent from unauthorized tool calls and redundant work.
 
 THE PROBLEM WE ARE SOLVING:
 1. `find_unauthorized_tools(...)`: compares requested tools against allowed tools using
    set difference (`set_a - set_b`).
-2. `filter_unvisited_urls(...)`: filters out duplicate/already-visited URLs in a research
+2. `can_execute_workflow(...)`: builds an effective permission set using `.copy()`,
+   `.update()`, and `.discard()`, then checks `.issubset()` (`<=`).
+3. `filter_unvisited_urls(...)`: filters out duplicate/already-visited URLs in a research
    frontier while preserving original discovery order and updating `visited_urls` in place.
 
 HOW THE TESTS WORK:
@@ -18,8 +20,7 @@ HOW THE TESTS WORK:
 pass, a Live Scenario Demo and interactive playground run automatically.
 
 HOW TO SOLVE:
-1. Replace `raise NotImplementedError(...)` inside `find_unauthorized_tools` and
-   `filter_unvisited_urls` with your implementation.
+1. Replace `raise NotImplementedError(...)` inside the 3 functions below with your code.
 2. Run this file until you see `All Lesson 05 checks passed!`:
        python module_02_data_structures_and_tool_memory/lessons/lesson_05_dicts_sets_and_tool_registries/exercise_05.py
 """
@@ -38,8 +39,34 @@ def find_unauthorized_tools(requested_tools: list[str], allowed_tools: set[str])
 
     Hint: `return set(requested_tools) - allowed_tools`
     """
-    # TODO: Implement using set difference or a set comprehension
+    # TODO: Implement using set difference (`set(requested_tools) - allowed_tools`)
     raise NotImplementedError("Implement find_unauthorized_tools()")
+
+
+def can_execute_workflow(
+    required_tools: set[str],
+    base_role_tools: set[str],
+    extra_grants: list[str],
+    revoked_tools: set[str],
+) -> bool:
+    """Apply grants & revocations safely, then return True if all `required_tools` are allowed.
+
+    Why `.copy()`, `.update()`, `.discard()`, and `.issubset()`?
+    - `effective = base_role_tools.copy()` avoids mutating the caller's original set.
+    - `effective.update(extra_grants)` adds multiple granted tools at once.
+    - `for tool in revoked_tools: effective.discard(tool)` safely removes revoked tools
+      (or use `effective -= revoked_tools`) without crashing if a revoked tool wasn't present.
+    - `return required_tools.issubset(effective)` (or `required_tools <= effective`)
+      checks whether every required tool is present in `effective`.
+
+    Worked Example:
+    - `required_tools  = {"search_kb", "check_health"}`
+    - `base_role_tools = {"search_kb"}`, `extra_grants = ["check_health", "old_ping"]`
+    - `revoked_tools   = {"old_ping", "nonexistent_tool"}`
+    - Effective set becomes `{"search_kb", "check_health"}` -> returns `True`.
+    """
+    # TODO: Implement using .copy(), .update(), .discard() (or -=), and .issubset()
+    raise NotImplementedError("Implement can_execute_workflow()")
 
 
 def filter_unvisited_urls(candidate_urls: list[str], visited_urls: set[str]) -> list[str]:
@@ -58,9 +85,7 @@ def filter_unvisited_urls(candidate_urls: list[str], visited_urls: set[str]) -> 
     Step-by-step hints:
     1. Create `new_urls: list[str] = []`.
     2. Loop `for url in candidate_urls:`.
-    3. `if url not in visited_urls:`
-       - `new_urls.append(url)`
-       - `visited_urls.add(url)`  (Notice sets use `.add()`, lists use `.append()`!)
+    3. `if url not in visited_urls:` -> `new_urls.append(url)` and `visited_urls.add(url)`.
     4. `return new_urls`.
     """
     # TODO: Implement deduplicated URL frontier filtering
@@ -74,6 +99,12 @@ def run_checks() -> None:
         print("[PASS] find_unauthorized_tools() detects disallowed tools via set difference")
         assert find_unauthorized_tools(["read"], {"read"}) == set()
         print("[PASS] find_unauthorized_tools() returns empty set when all tools are allowed")
+
+        base = {"search_kb"}
+        assert can_execute_workflow({"search_kb", "check_health"}, base, ["check_health", "old_ping"], {"old_ping", "missing"}) is True
+        assert base == {"search_kb"}, "base_role_tools should not be mutated!"
+        assert can_execute_workflow({"search_kb", "restart_worker"}, base, ["check_health"], set()) is False
+        print("[PASS] can_execute_workflow() applies .copy/.update/.discard/.issubset cleanly")
 
         visited = {"https://docs.python.org"}
         batch_1 = filter_unvisited_urls(
@@ -98,6 +129,9 @@ def run_live_demo() -> None:
     print("\n=== LIVE SCENARIO DEMO: RBAC & RESEARCH FRONTIER ===")
     blocked = find_unauthorized_tools(["search_runbook", "restart_service"], {"search_runbook"})
     print("Blocked tools for analyst:", sorted(blocked))
+
+    allowed = can_execute_workflow({"search_runbook", "read_logs"}, {"search_runbook"}, ["read_logs"], {"restart_service"})
+    print("Analyst cleared for triage workflow?", allowed)
 
     visited: set[str] = {"https://status.example.com"}
     batch = filter_unvisited_urls(

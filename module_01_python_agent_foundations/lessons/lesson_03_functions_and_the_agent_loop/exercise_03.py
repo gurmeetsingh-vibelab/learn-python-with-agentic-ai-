@@ -82,6 +82,7 @@ def interactive_playground() -> None:
                 break
             if not email.strip():
                 email = "alice@acme.io"
+                
             issue = input("Issue [default: 'Production outage on checkout']: ")
             if issue.strip().lower() == "q":
                 break
@@ -92,7 +93,6 @@ def interactive_playground() -> None:
             break
         print(format_observation(1, "lookup_user_plan", tool_lookup_user_plan(email)))
         print(f"Result -> {run_triage_once(email, issue)}")
-
 
 def run_checks() -> None:
     """Run automated self-checks with friendly [PASS] / [FAIL] / [TODO] output."""

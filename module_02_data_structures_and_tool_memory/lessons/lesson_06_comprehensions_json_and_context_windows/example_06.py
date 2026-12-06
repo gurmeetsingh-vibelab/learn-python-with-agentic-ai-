@@ -1,4 +1,4 @@
-"""Lesson 06 Example: Comprehensions & JSON -> Tool Parsing and Token Budgeting.
+"""Lesson 06 Example: Comprehensions, JSON & Sorting -> Tool Parsing & Token Budgeting.
 
 THE BIG PICTURE:
 This lesson is Step 3 of 3 in building the Module 02 Memory & Tool Dispatcher project
@@ -8,12 +8,13 @@ LLM and pack the highest-scoring memories inside a strict `max_tokens` budget.
 
 THE PROBLEM WE ARE SOLVING:
 LLMs communicate tool calls in JSON and operate under strict token limits. Knowing how to
-parse JSON, filter/extract fields with comprehensions, and rank memories by score keeps
-your agent both reliable and cost-efficient.
+parse JSON safely (`json.loads` + `try/except`), transform data with list/dict/set
+comprehensions, and rank memories with `sorted(..., key=lambda ...)` keeps your agent
+both reliable and cost-efficient.
 
 HOW IT WORKS:
-1. Part A introduces list comprehensions (`[transform for x in items if cond]`) and
-   `json.loads()` using relevance scores and a JSON tool request.
+1. Part A demonstrates list, dict, and set comprehensions, generator expressions (`sum(...)`),
+   and `json.loads()` / `json.dumps()` using relevance scores and JSON tool requests.
 2. Part B uses `estimate_tokens()` (inline conditional) and `select_memories_within_budget()`
    (`sorted(..., key=lambda ..., reverse=True)`) to pack memories within `max_tokens`.
 3. An interactive sandbox at the end lets you experiment with different token budgets.
@@ -56,6 +57,32 @@ def select_memories_within_budget(
     return selected
 
 
+def demo_comprehensions_and_json() -> None:
+    """Part A: Demonstrate list/dict/set comprehensions and JSON loads/dumps with error handling."""
+    print("=== PART A1: COMPREHENSIONS (LIST, DICT, SET) ===")
+    memory_scores = [0.35, 0.92, 0.78, 0.20]
+    # List comprehension with filter: [transform for item in source if condition]
+    relevant_pct = [round(score * 100) for score in memory_scores if score >= 0.5]
+    # List comprehension with `if/else` mapping at the FRONT:
+    score_labels = ["high" if score >= 0.8 else "normal" for score in memory_scores]
+    print("Relevant memory scores (%):", relevant_pct)
+    print("Score tier labels:         ", score_labels)
+
+    sample_events = [("m1", "user"), ("m2", "tool"), ("m3", "tool")]
+    # Dict comprehension `{k: v for ...}` and Set comprehension `{x for ...}`
+    role_by_id = {mem_id: role for mem_id, role in sample_events}
+    unique_roles = {role for _, role in sample_events}
+    print("Dict comp role_by_id:      ", role_by_id)
+    print("Set comp unique_roles:     ", sorted(unique_roles))
+
+    print("\n=== PART A2: JSON PARSING (json.loads / json.dumps) ===")
+    # JSON text ALWAYS uses double quotes `"` and lowercase `true`/`false`/`null`.
+    simple_json = '{"tool": "query_metrics", "service": "billing-api", "strict": true}'
+    parsed_call = json.loads(simple_json)  # "load string": JSON str -> Python dict
+    print("Parsed tool request:", parsed_call["tool"], "->", parsed_call["service"])
+    print("Canonical JSON (sort_keys=True):", json.dumps(parsed_call, sort_keys=True), "\n")
+
+
 def interactive_sandbox(candidate_memories: list[dict[str, object]]) -> None:
     """Let the learner test how different `max_tokens` budgets pack ranked memories."""
     print("\n=== INTERACTIVE SANDBOX: TOKEN BUDGET PACKER ===")
@@ -66,7 +93,7 @@ def interactive_sandbox(candidate_memories: list[dict[str, object]]) -> None:
 
     while True:
         try:
-            raw = input("\nmax_tokens [20] (or 'q' to quit): ").strip()
+            raw = input("\nmax_tokens [20] (or 'q'): ").strip()
         except (EOFError, KeyboardInterrupt):
             print("\nExiting sandbox.")
             break
@@ -84,25 +111,14 @@ def interactive_sandbox(candidate_memories: list[dict[str, object]]) -> None:
                 continue
 
         packed = select_memories_within_budget(candidate_memories, max_tokens=budget)
+        # Generator expression `(estimate_tokens(...) for m in packed)` inside `sum(...)`
         used = sum(estimate_tokens(str(m["text"])) for m in packed)
         print(f"Packed {[m['id'] for m in packed]} -> {used}/{budget} tokens used.")
 
 
 def main() -> None:
     """Entry point demonstrating comprehensions, JSON parsing, and token budgeting."""
-    # ------------------------------------------------------------------
-    # PART A: Core Python Basics in the Agent Memory & Tool Domain
-    # ------------------------------------------------------------------
-    print("=== PART A: COMPREHENSION & JSON BASICS (AGENT DOMAIN) ===")
-    memory_scores = [0.35, 0.92, 0.78, 0.20]
-    # List comprehension: [transform for item in source if filter_condition]
-    relevant_pct = [round(score * 100) for score in memory_scores if score >= 0.5]
-    print("Relevant memory scores (%):", relevant_pct)
-
-    # JSON text ALWAYS uses double quotes `"` around keys and strings
-    simple_json = '{"tool": "query_metrics", "service": "billing-api"}'
-    parsed_call = json.loads(simple_json)  # "load string": JSON str -> Python dict
-    print("Parsed tool request:", parsed_call["tool"], "->", parsed_call["service"], "\n")
+    demo_comprehensions_and_json()
 
     # ------------------------------------------------------------------
     # PART B: Parsing Agent JSON Tool Calls & Token Budget Packing
